@@ -1,0 +1,25 @@
+import { z } from "zod";
+
+export const PLATFORMS = ["linkedin", "x", "facebook", "instagram", "reddit", "youtube", "other"] as const;
+export const TONES = ["friendly", "professional", "supportive", "funny", "insightful", "curious", "witty", "disagree"] as const;
+export const LENGTHS = ["short", "medium", "long"] as const;
+
+export const generateSchema = z.object({
+  postText: z.string().trim().min(1, "postText is required").max(8000),
+  author: z.string().trim().max(200).optional(),
+  platform: z.enum(PLATFORMS).default("other"),
+  // Page the comment is for (origin + path), shown in the monitoring API
+  pageUrl: z.string().trim().max(2000).optional(),
+  tone: z.enum(TONES).default("friendly"),
+  length: z.enum(LENGTHS).default("short"),
+  language: z.string().trim().max(40).default("auto"),
+  instructions: z.string().trim().max(500).optional(),
+  // Existing replies in the thread, so the comment doesn't repeat them
+  existingComments: z.array(z.string().max(1000)).max(10).optional(),
+  // When replying to a comment rather than the post itself
+  replyTo: z.string().trim().max(2000).optional(),
+  variants: z.number().int().min(1).max(5).default(3),
+  emojis: z.boolean().default(false),
+});
+
+export type GenerateInput = z.infer<typeof generateSchema>;

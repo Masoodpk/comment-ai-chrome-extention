@@ -1,0 +1,40 @@
+.cai-fab {
+  position: absolute; z-index: 2147483646; display: none;
+  padding: 4px 10px; border: none; border-radius: 999px; cursor: pointer;
+  background: #4f46e5; color: #fff; font: 600 12px/1.4 system-ui, sans-serif;
+  box-shadow: 0 2px 8px rgba(0,0,0,.25);
+}
+.cai-fab:hover { background: #4338ca; }
+.cai-panel {
+  position: fixed; z-index: 2147483647; width: 360px; max-height: 70vh; overflow: auto;
+  background: #fff; color: #111; border: 1px solid #e5e7eb; border-radius: 12px;
+  box-shadow: 0 12px 32px rgba(0,0,0,.2); padding: 12px;
+  font: 14px/1.45 system-ui, sans-serif; text-align: left;
+}
+.cai-panel * { box-sizing: border-box; font-family: inherit; }
+.cai-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.cai-close { border: none; background: none; font-size: 20px; cursor: pointer; color: #6b7280; }
+.cai-row { display: flex; gap: 8px; margin-bottom: 8px; }
+.cai-select, .cai-input, .cai-context-text {
+  flex: 1; width: 100%; padding: 6px 8px; border: 1px solid #d1d5db; border-radius: 8px;
+  background: #fff; color: #111; font-size: 13px;
+}
+.cai-input { margin-bottom: 8px; }
+.cai-context { margin-bottom: 8px; font-size: 12px; color: #6b7280; }
+.cai-context summary { cursor: pointer; }
+.cai-context-text { margin-top: 6px; resize: vertical; }
+.cai-status { font-size: 12px; color: #6b7280; min-height: 16px; margin-bottom: 6px; }
+.cai-item { border: 1px solid #e5e7eb; border-radius: 10px; padding: 8px; margin-bottom: 8px; }
+.cai-text { outline: none; white-space: pre-wrap; margin-bottom: 6px; }
+.cai-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.cai-btn {
+  padding: 4px 12px; border-radius: 8px; border: 1px solid #d1d5db; background: #fff;
+  color: #111; cursor: pointer; font-size: 13px;
+}
+.cai-primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+@media (prefers-color-scheme: dark) {
+  .cai-panel { background: #1f2937; color: #f9fafb; border-color: #374151; }
+  .cai-select, .cai-input, .cai-context-text, .cai-btn { background: #111827; color: #f9fafb; border-color: #374151; }
+  .cai-item { border-color: #374151; }
+  .cai-primary { background: #6366f1; border-color: #6366f1; }
+}

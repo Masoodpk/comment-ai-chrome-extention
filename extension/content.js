@@ -1,0 +1,337 @@
+(() => {
+  if (window.__commentAiLoaded) return;
+  window.__commentAiLoaded = true;
+
+  const host = location.hostname;
+  const PLATFORM =
+    host.includes("linkedin") ? "linkedin"
+    : host === "x.com" || host.includes("twitter") ? "x"
+    : host.includes("facebook") ? "facebook"
+    : host.includes("instagram") ? "instagram"
+    : host.includes("reddit") ? "reddit"
+    : host.includes("youtube") ? "youtube"
+    : "other";
+
+  // Closest "post" container for each site. Falls back to walking up the DOM.
+  const POST_SELECTORS = {
+    linkedin: ".feed-shared-update-v2, .fie-impression-container, article, [data-urn]",
+    x: "article[data-testid='tweet']",
+    facebook: "[role='article']",
+    instagram: "article",
+    reddit: "shreddit-post, shreddit-comment, [data-testid='post-container']",
+    youtube: "ytd-comment-thread-renderer, ytd-watch-metadata",
+    other: "article, [itemprop='articleBody'], .post, .entry-content, main",
+  };
+
+  // Never run on email, chat or document editors: this extension is for comments only.
+  const BLOCKED_HOSTS = [
+    /(^|\.)mail\.google\.com$/, /(^|\.)outlook\.(live|office|office365)\.com$/, /(^|\.)mail\.yahoo\.com$/,
+    /(^|\.)proton\.me$/, /(^|\.)mail\./, /(^|\.)web\.whatsapp\.com$/, /(^|\.)messenger\.com$/,
+    /(^|\.)web\.telegram\.org$/, /(^|\.)slack\.com$/, /(^|\.)discord\.com$/, /(^|\.)teams\.microsoft\.com$/,
+    /(^|\.)docs\.google\.com$/, /(^|\.)notion\.so$/, /(^|\.)chatgpt\.com$/, /(^|\.)claude\.ai$/, /(^|\.)gemini\.google\.com$/,
+  ];
+  if (BLOCKED_HOSTS.some((re) => re.test(host))) return;
+
+  // Words that mark a text box as a comment/reply box, and words that rule it out.
+  const COMMENT_WORDS = /\b(comments?|commenting|reply|replies|replying|respond|response|discussion|discuss|leave a|add a|join the conversation|your thoughts|what do you think|post your reply|answer)\b/i;
+  const NOT_COMMENT_WORDS = /\b(e-?mail|subject|recipients?|to:|cc|bcc|password|search|address|phone|username|login|sign in|direct message|chat|compose|message body|new message|dm)\b/i;
+
+  function describe(node) {
+    if (!(node instanceof Element)) return "";
+    return [
+      node.getAttribute("placeholder"), node.getAttribute("aria-label"), node.getAttribute("aria-placeholder"),
+      node.getAttribute("data-placeholder"), node.getAttribute("name"), node.id,
+      typeof node.className === "string" ? node.className : "", node.getAttribute("data-testid"),
+    ].filter(Boolean).join(" ").replace(/[-_]/g, " ");
+  }
+
+  function isCommentBox(field) {
+    // Signals on the field itself (placeholder, label...) are the strongest.
+    const own = describe(field);
+    const label = field.id ? document.querySelector(`label[for="${CSS.escape(field.id)}"]`)?.innerText || "" : "";
+    const fieldText = `${own} ${label}`;
+    if (NOT_COMMENT_WORDS.test(fieldText)) return false;
+    if (COMMENT_WORDS.test(fieldText)) return true;
+    // Placeholder text drawn by editors in a sibling element (LinkedIn, Draft.js, Lexical...)
+    const placeholderEl = field.parentElement?.querySelector("[class*='placeholder' i], [data-placeholder]");
+    if (placeholderEl && COMMENT_WORDS.test(`${placeholderEl.innerText} ${describe(placeholderEl)}`)) return true;
+    // Then look at a few ancestors (comment widgets, forms, Disqus/WordPress ids like #respond, #commentform).
+    let el = field.parentElement;
+    for (let i = 0; el && i < 6; i++, el = el.parentElement) {
+      const d = describe(el);
+      if (NOT_COMMENT_WORDS.test(d)) return false;
+      if (COMMENT_WORDS.test(d)) return true;
+    }
+    // Finally the submit button of the surrounding form.
+    const form = field.closest("form");
+    const submit = form?.querySelector("button[type='submit'], input[type='submit'], button:not([type])");
+    const submitText = submit ? `${submit.innerText || ""} ${submit.value || ""} ${describe(submit)}` : "";
+    return /\b(comment|reply|respond|post comment|submit comment)\b/i.test(submitText);
+  }
+
+  const TONES = ["friendly", "professional", "supportive", "funny", "insightful", "curious", "witty", "disagree"];
+  const MAX_CONTEXT = 4000;
+
+  let activeField = null;
+  let button = null;
+  let panel = null;
+
+  // ---------- editable field detection ----------
+  function editableFrom(el) {
+    if (!(el instanceof Element)) return null;
+    const field = el.closest("textarea, [contenteditable='true'], [contenteditable=''], [contenteditable='plaintext-only'], [role='textbox']");
+    if (!field || field.closest(".cai-panel")) return null;
+    return field;
+  }
+
+  function fieldText(field) {
+    return ("value" in field ? field.value : field.innerText) || "";
+  }
+
+  // ---------- floating button ----------
+  function showButton(field) {
+    activeField = field;
+    if (!button) {
+      button = document.createElement("button");
+      button.type = "button";
+      button.className = "cai-fab";
+      button.title = "Write a comment with Comment AI";
+      button.textContent = "✨ AI";
+      button.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the field
+      button.addEventListener("click", () => openPanel({ field: activeField }));
+      document.body.appendChild(button);
+    }
+    positionButton();
+    button.style.display = "block";
+  }
+
+  function positionButton() {
+    if (!button || !activeField || !activeField.isConnected) return;
+    const r = activeField.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return hideButton();
+    button.style.top = `${window.scrollY + r.bottom - 30}px`;
+    button.style.left = `${window.scrollX + r.right - 64}px`;
+  }
+
+  function hideButton() {
+    if (button) button.style.display = "none";
+  }
+
+  let siteDisabled = false;
+  chrome.storage.sync.get("disabledSites").then(({ disabledSites = [] }) => (siteDisabled = disabledSites.includes(host)));
+  chrome.storage.onChanged.addListener((changes) => {
+    if (changes.disabledSites) {
+      siteDisabled = (changes.disabledSites.newValue || []).includes(host);
+      if (siteDisabled) hideButton();
+    }
+  });
+
+  document.addEventListener("focusin", (e) => {
+    if (siteDisabled) return;
+    const field = editableFrom(e.target);
+    if (field && isCommentBox(field)) showButton(field);
+  });
+  document.addEventListener("focusout", () => {
+    setTimeout(() => {
+      if (!editableFrom(document.activeElement) && !panel) hideButton();
+    }, 150);
+  });
+  window.addEventListener("scroll", positionButton, { passive: true });
+  window.addEventListener("resize", positionButton);
+
+  // ---------- context extraction ----------
+  function clean(text) {
+    return text.replace(/\n{3,}/g, "\n\n").replace(/[ \t]+/g, " ").trim().slice(0, MAX_CONTEXT);
+  }
+
+  function findPostContainer(field) {
+    const sel = POST_SELECTORS[PLATFORM];
+    let el = field.closest(sel);
+    if (el) return el;
+    // X reply boxes and some modals sit outside the post: use the nearest post above the field.
+    const all = [...document.querySelectorAll(sel)].filter(
+      (p) => p.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    if (all.length) return all[all.length - 1];
+    // Generic fallback: walk up until the container holds a meaningful amount of text.
+    el = field.parentElement;
+    const own = fieldText(field).length;
+    for (let i = 0; el && i < 15; i++, el = el.parentElement) {
+      if ((el.innerText || "").length - own > 120) return el;
+    }
+    return null;
+  }
+
+  function extractContext(field) {
+    const selection = window.getSelection()?.toString().trim();
+    if (selection && selection.length > 10) return { postText: clean(selection) };
+
+    if (PLATFORM === "youtube") {
+      const title = document.querySelector("ytd-watch-metadata h1, h1.title")?.innerText || document.title;
+      const desc = document.querySelector("ytd-watch-metadata #description, #description-inline-expander")?.innerText || "";
+      const parentComment = field?.closest("ytd-comment-thread-renderer")?.querySelector("#content-text")?.innerText;
+      return {
+        postText: clean(`Video title: ${title}\n\n${desc}`),
+        replyTo: parentComment ? clean(parentComment) : undefined,
+      };
+    }
+
+    const container = field ? findPostContainer(field) : null;
+    if (!container) return { postText: clean(document.title) };
+    let text = container.innerText || "";
+    const typed = field ? fieldText(field).trim() : "";
+    if (typed) text = text.replace(typed, "");
+    // Strip common UI noise
+    text = text
+      .split("\n")
+      .filter((l) => !/^(Like|Reply|Share|Repost|Send|Comment|Follow|Translate|See more|…more|\d+[KkMm]?)$/.test(l.trim()))
+      .join("\n");
+    return { postText: clean(text) };
+  }
+
+  // ---------- inserting text ----------
+  function insertText(field, text) {
+    if (!field || !field.isConnected) return false;
+    field.focus();
+    if ("value" in field) {
+      const proto = field.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+      setter.call(field, (field.value ? field.value + " " : "") + text);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      return true;
+    }
+    // contenteditable (LinkedIn, X, Facebook...): execCommand keeps React/Draft editors in sync.
+    const range = document.createRange();
+    range.selectNodeContents(field);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    if (document.execCommand("insertText", false, text)) return true;
+    field.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: text, bubbles: true, cancelable: true }));
+    return true;
+  }
+
+  // ---------- panel ----------
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k.startsWith("on")) node.addEventListener(k.slice(2), v);
+      else if (k === "class") node.className = v;
+      else node.setAttribute(k, v);
+    }
+    for (const c of children) if (c) node.append(c);
+    return node;
+  }
+
+  function closePanel() {
+    panel?.remove();
+    panel = null;
+  }
+
+  async function openPanel({ field = null, text = null } = {}) {
+    closePanel();
+    const ctx = text ? { postText: clean(text) } : extractContext(field);
+
+    const toneSelect = el("select", { class: "cai-select" }, ...TONES.map((t) => el("option", { value: t }, t)));
+    chrome.storage.sync.get("tone").then(({ tone }) => tone && (toneSelect.value = tone));
+    const extra = el("input", { class: "cai-input", type: "text", placeholder: "Optional: angle or instructions" });
+    const list = el("div", { class: "cai-list" });
+    const status = el("div", { class: "cai-status" });
+    const contextPreview = el("details", { class: "cai-context" },
+      el("summary", {}, "Post text sent to AI"),
+      el("textarea", { class: "cai-context-text", rows: "4" }, ctx.postText));
+
+    const run = async (fresh = false) => {
+      list.replaceChildren();
+      status.textContent = "Writing comments…";
+      const postText = contextPreview.querySelector("textarea").value.trim();
+      if (!postText) {
+        status.textContent = "Couldn't find the post text. Select it on the page or paste it above.";
+        contextPreview.open = true;
+        return;
+      }
+      const res = await chrome.runtime.sendMessage({
+        type: "generate",
+        payload: {
+          postText,
+          replyTo: ctx.replyTo,
+          platform: PLATFORM,
+          pageUrl: location.origin + location.pathname,
+          tone: toneSelect.value,
+          instructions: extra.value.trim() || undefined,
+          fresh,
+        },
+      });
+      if (!panel) return;
+      if (!res?.ok) {
+        status.textContent = res?.error || "Something went wrong.";
+        return;
+      }
+      status.textContent = res.data.remaining != null ? `${res.data.remaining} left today` : "";
+      for (const comment of res.data.comments) {
+        const body = el("div", { class: "cai-text", contenteditable: "true" }, comment);
+        list.append(
+          el("div", { class: "cai-item" },
+            body,
+            el("div", { class: "cai-actions" },
+              field && el("button", {
+                class: "cai-btn cai-primary",
+                onclick: () => {
+                  insertText(field, body.innerText.trim());
+                  closePanel();
+                },
+              }, "Insert"),
+              el("button", {
+                class: "cai-btn",
+                onclick: async (e) => {
+                  await navigator.clipboard.writeText(body.innerText.trim());
+                  e.target.textContent = "Copied";
+                },
+              }, "Copy"),
+            ),
+          ),
+        );
+      }
+    };
+
+    panel = el("div", { class: "cai-panel" },
+      el("div", { class: "cai-header" },
+        el("strong", {}, "✨ Comment AI"),
+        el("button", { class: "cai-close", title: "Close", onclick: closePanel }, "×")),
+      el("div", { class: "cai-row" }, toneSelect, el("button", { class: "cai-btn cai-primary", onclick: () => run(true) }, "Regenerate")),
+      extra,
+      contextPreview,
+      status,
+      list,
+    );
+    panel.addEventListener("mousedown", (e) => e.stopPropagation());
+    document.body.appendChild(panel);
+
+    const r = field?.getBoundingClientRect();
+    if (r) {
+      panel.style.top = `${Math.max(8, Math.min(window.innerHeight - 420, r.bottom + 8))}px`;
+      panel.style.left = `${Math.max(8, Math.min(window.innerWidth - 380, r.left))}px`;
+    } else {
+      panel.style.top = "80px";
+      panel.style.right = "24px";
+    }
+    run(false);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closePanel();
+    // Alt+C opens the panel for the focused field
+    if (e.altKey && e.key.toLowerCase() === "c") {
+      const field = editableFrom(document.activeElement);
+      if (field && !siteDisabled && isCommentBox(field)) {
+        e.preventDefault();
+        openPanel({ field });
+      }
+    }
+  });
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "comment-ai:selection") openPanel({ field: editableFrom(document.activeElement) || activeField, text: msg.text });
+  });
+})();

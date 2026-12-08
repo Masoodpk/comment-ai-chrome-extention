@@ -1,0 +1,91 @@
+# Comment AI
+
+A Chrome (Manifest V3) extension that writes comments and replies in comment boxes on any website, with a
+**Bun + Hono** backend that deploys to **Vercel**. It replaces the earlier Nuxt + Nitro + Redis version.
+
+```
+comment-ai/
+├── backend/            Hono API (Bun runtime on Vercel)
+│   ├── src/index.ts    routes, auth, rate limit, cache, history
+│   ├── src/lib/ai.ts   Gemini call (free tier, JSON output)
+│   ├── src/lib/prompt.ts / schema.ts
+│   ├── src/lib/store.ts  Redis via Bun's built-in client (falls back to memory locally)
+│   └── vercel.json     { "bunVersion": "1.4.x" }
+└── extension/          load unpacked in chrome://extensions
+```
+
+## How it works
+
+1. Click into a comment or reply box on any website. A **✨ AI** button appears (or press **Alt+C**). It only appears for boxes that look like comment boxes (placeholder, label or form says comment/reply), and never on email, chat or document sites (Gmail, Outlook, WhatsApp, Slack, Discord, Google Docs, Notion...). Search boxes, contact forms and single-line inputs are skipped.
+2. The extension reads the post around that box (or your selected text), sends it to the backend, and shows 3 variants.
+3. Pick one: **Insert** puts it into the comment box, **Copy** copies it. You can edit a variant before inserting, change tone, add an angle, or regenerate.
+4. If the button doesn't show on some site, select the post text, right-click, and choose **Write a comment about this with Comment AI**.
+5. The popup has an **On for this site** switch to turn it off per site.
+
+Nothing is posted automatically: you always press the site's own Post button.
+
+## API
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/health` | runtime, store type, model |
+| GET | `/api/options` | platforms, tones, lengths |
+| POST | `/api/generate` | `{ postText, platform?, tone?, length?, language?, instructions?, replyTo?, existingComments?, variants?, emojis? }` → `{ comments: string[], remaining }`. Add `?fresh=1` to skip the 10 min cache. |
+| GET | `/api/usage` | today's usage for this key |
+| GET | `/api/history` | last 20 generations for this key |
+
+All `/api/*` calls (except options) need `Authorization: Bearer <access key>`.
+
+### Monitoring API
+
+Every `/api/generate` call is logged with the user ID (a random ID per extension install, sent as `X-User-Id`), platform, page URL, post text, the comments returned and the status (`ok`, `cached`, `limited`, `error`). These routes need `Authorization: Bearer <ADMIN_KEY>`:
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/admin/requests` | newest first; filters `userId`, `platform`, `status`, `q` (searches post text and URL), `limit` (max 200), `offset`. Returns `{ items, nextOffset }`. |
+| GET | `/admin/requests/:id` | one logged request |
+| GET | `/admin/users` | every user with request count and last seen |
+| GET | `/admin/stats` | totals by platform and status, plus each Gemini key's cooldown state |
+
+The log keeps the newest `MONITOR_MAX_LOGS` requests (default 2000) and 200 per user.
+
+### Several Gemini keys
+
+Set `GEMINI_API_KEYS=key1,key2,...`. When a key hits its limit (429) it is put on cooldown (Gemini's retry delay, or 1 hour for a daily quota) and the next key is used. Free-tier quota is per Google Cloud project, so create each key in a different project. Cooldowns are kept in Redis; without Redis they only last until the server restarts.
+
+## Run locally
+
+```bash
+cd backend
+bun install
+cp .env.example .env      # fill in GEMINI_API_KEY and ACCESS_KEYS
+bun run dev               # http://localhost:3000
+```
+
+Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → pick `extension/`.
+Open the extension popup, keep `http://localhost:3000`, paste one of your `ACCESS_KEYS`, and press **Test connection**.
+
+## Deploy to Vercel
+
+1. Put `backend/` in a Git repo (or deploy the folder directly with the CLI).
+2. Create the Vercel project with **Root Directory = `backend`**. Vercel detects Hono from `src/index.ts`, and `vercel.json` sets the Bun runtime.
+3. Add Redis: set `REDIS_URL` to any Redis connection URL (`redis://user:pass@host:port`, or `rediss://` for TLS), e.g. from Redis Cloud, Upstash or the Vercel Marketplace (which sets `REDIS_URL` / `KV_URL`; both names work). Bun's built-in Redis client is used, so no extra package.
+4. Add environment variables: `GEMINI_API_KEY` (free key from https://aistudio.google.com/apikey), `ACCESS_KEYS` (comma separated), optionally `DAILY_LIMIT` (default 50 per key per day) and `GEMINI_MODEL`.
+5. Deploy: `bunx vercel deploy --prod` from `backend/` (or push to Git).
+6. Check `https://<your-app>.vercel.app/health`: it should say `"runtime":"bun …"` and `"store":"redis"`.
+7. In the extension popup set Backend URL to `https://<your-app>.vercel.app` and Save.
+
+The manifest already allows `https://*.vercel.app/*`. If you use a custom domain, add it to `host_permissions` in `extension/manifest.json` and reload the extension.
+
+### Managing access keys without redeploying
+
+```
+SADD comment-ai:keys some-new-key      # redis-cli, or your provider's console
+SREM comment-ai:keys some-new-key
+```
+
+## Notes
+
+- AI: Google Gemini via `@google/genai`, model `gemini-3.5-flash-lite` by default (override with `GEMINI_MODEL`, e.g. `gemini-3.6-flash`). Free-tier limits are set by Google per project; check them in AI Studio. When Gemini's own limit is hit the API returns 429 "Gemini free-tier limit reached", separate from the app's own `DAILY_LIMIT`.
+- Usage only counts successful generations. Identical requests within 10 minutes come from cache and don't count.
+- Site layouts change often. If the ✨ AI panel grabs the wrong text, open "Post text sent to AI" in the panel and fix it, or adjust `POST_SELECTORS` in `extension/content.js`. Comment-box detection words are `COMMENT_WORDS` / `NOT_COMMENT_WORDS`, and blocked sites are `BLOCKED_HOSTS`, in the same file.
