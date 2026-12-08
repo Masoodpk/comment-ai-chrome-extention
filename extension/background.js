@@ -1,12 +1,12 @@
 // Service worker: talks to the Hono backend so API keys never touch page scripts.
 
+// Backend this build talks to. For local development use "http://localhost:3000".
+const API_URL = "https://backend-seven-pearl-65.vercel.app";
+
 const DEFAULTS = {
-  apiUrl: "http://localhost:3000",
-  accessKey: "",
   tone: "friendly",
   length: "short",
   language: "auto",
-  variants: 3,
   emojis: false,
   instructions: "",
 };
@@ -26,15 +26,9 @@ async function getUserId() {
 }
 
 async function api(path, { method = "GET", body } = {}) {
-  const s = await getSettings();
-  if (!s.accessKey) throw new Error("Add your access key in the Comment AI popup first.");
-  const res = await fetch(s.apiUrl.replace(/\/$/, "") + path, {
+  const res = await fetch(API_URL + path, {
     method,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${s.accessKey}`,
-      "X-User-Id": await getUserId(),
-    },
+    headers: { "Content-Type": "application/json", "X-User-Id": await getUserId() },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
@@ -48,7 +42,6 @@ async function generate(payload) {
     tone: s.tone,
     length: s.length,
     language: s.language,
-    variants: Number(s.variants) || 3,
     emojis: Boolean(s.emojis),
     instructions: s.instructions || undefined,
     ...payload,
@@ -61,11 +54,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   const handlers = {
     generate: () => generate(msg.payload),
     usage: () => api("/api/usage"),
-    health: async () => {
-      const s = await getSettings();
-      const res = await fetch(s.apiUrl.replace(/\/$/, "") + "/health");
-      return res.json();
-    },
   };
   const handler = handlers[msg.type];
   if (!handler) return false;

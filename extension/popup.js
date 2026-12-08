@@ -1,10 +1,7 @@
 const DEFAULTS = {
-  apiUrl: "http://localhost:3000",
-  accessKey: "",
   tone: "friendly",
   length: "short",
   language: "auto",
-  variants: 3,
   emojis: false,
   instructions: "",
 };
@@ -22,16 +19,15 @@ async function load() {
     if (input.type === "checkbox") input.checked = Boolean(v);
     else input.value = v;
   }
-  if (s.accessKey) refreshUsage();
+  refreshUsage();
 }
 
 async function save() {
   const data = {};
   for (const k of Object.keys(DEFAULTS)) {
     const input = field(k);
-    data[k] = input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) || 3 : input.value.trim();
+    data[k] = input.type === "checkbox" ? input.checked : input.value.trim();
   }
-  data.apiUrl = data.apiUrl.replace(/\/$/, "");
   data.language ||= "auto";
   await chrome.storage.sync.set(data);
 }
@@ -46,17 +42,6 @@ form.addEventListener("submit", async (e) => {
   await save();
   status.textContent = "Saved";
   refreshUsage();
-});
-
-document.getElementById("test").addEventListener("click", async () => {
-  await save();
-  status.textContent = "Checking…";
-  const health = await chrome.runtime.sendMessage({ type: "health" });
-  if (!health.ok) return (status.textContent = `Can't reach backend: ${health.error}`);
-  const usage = await chrome.runtime.sendMessage({ type: "usage" });
-  status.textContent = usage.ok
-    ? `Connected (${health.data.runtime}, ${health.data.store}). Used ${usage.data.used}/${usage.data.limit} today.`
-    : `Backend is up, but: ${usage.error}`;
 });
 
 async function setupSiteToggle() {

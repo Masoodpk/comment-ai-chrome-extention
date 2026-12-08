@@ -1,4 +1,4 @@
-import type { GenerateInput } from "./schema";
+import { VARIANTS, type GenerateInput } from "./schema";
 
 const LENGTH_GUIDE: Record<GenerateInput["length"], string> = {
   short: "one sentence, under 25 words",
@@ -33,7 +33,7 @@ export function buildUserPrompt(input: GenerateInput): string {
     `Length: ${LENGTH_GUIDE[input.length]}`,
     `Language: ${input.language === "auto" ? "the same language as the post" : input.language}`,
     `Emojis: ${input.emojis ? "at most one, only if natural" : "none"}`,
-    `Number of variants: ${input.variants}`,
+    `Number of variants: exactly ${VARIANTS}`,
   ];
   if (input.instructions) parts.push(`Extra instructions from the user: ${input.instructions}`);
 

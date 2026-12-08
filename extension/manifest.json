@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Comment AI",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Write thoughtful AI comments and replies in comment boxes on any website.",
   "icons": {
     "16": "icons/icon16.png",
@@ -22,7 +22,7 @@
     "scripting"
   ],
   "host_permissions": [
-    "https://*.vercel.app/*",
+    "https://backend-seven-pearl-65.vercel.app/*",
     "http://localhost:3000/*"
   ],
   "content_scripts": [

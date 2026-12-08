@@ -17,7 +17,7 @@ comment-ai/
 ## How it works
 
 1. Click into a comment or reply box on any website. A **✨ AI** button appears (or press **Alt+C**). It only appears for boxes that look like comment boxes (placeholder, label or form says comment/reply), and never on email, chat or document sites (Gmail, Outlook, WhatsApp, Slack, Discord, Google Docs, Notion...). Search boxes, contact forms and single-line inputs are skipped.
-2. The extension reads the post around that box (or your selected text), sends it to the backend, and shows 3 variants.
+2. The extension reads the post around that box (or your selected text), sends it to the backend, and shows exactly 3 options.
 3. Pick one: **Insert** puts it into the comment box, **Copy** copies it. You can edit a variant before inserting, change tone, add an angle, or regenerate.
 4. If the button doesn't show on some site, select the post text, right-click, and choose **Write a comment about this with Comment AI**.
 5. The popup has an **On for this site** switch to turn it off per site.
@@ -30,13 +30,16 @@ Nothing is posted automatically: you always press the site's own Post button.
 |---|---|---|
 | GET | `/health` | runtime, store type, model |
 | GET | `/api/options` | platforms, tones, lengths |
-| POST | `/api/generate` | `{ postText, platform?, tone?, length?, language?, instructions?, replyTo?, existingComments?, variants?, emojis? }` → `{ comments: string[], remaining }`. Add `?fresh=1` to skip the 10 min cache. |
+| POST | `/api/generate` | `{ postText, platform?, tone?, length?, language?, instructions?, replyTo?, existingComments?, emojis?, pageUrl? }` → `{ comments: string[], remaining }`. Add `?fresh=1` to skip the 10 min cache. |
 | GET | `/api/usage` | today's usage for this key |
 | GET | `/api/history` | last 20 generations for this key |
 
-All `/api/*` calls (except options) need `Authorization: Bearer <access key>`.
+There is no login or access key: the extension sends a random ID per install as `X-User-Id`, required on all `/api/*` calls except options. Each ID gets `DAILY_LIMIT` generations a day (default 50) and each IP address `IP_DAILY_LIMIT` (default 200), so one person can't burn the Gemini quota by faking many IDs. Only a hash of the IP is stored.
 
-### Monitoring API
+### Monitoring dashboard and API
+
+Open `https://<your-app>/dashboard` and enter `ADMIN_KEY`. It shows totals, platforms, users and every request (click a row for the full post, page URL and the comments returned), with filters by user, platform, status and text.
+
 
 Every `/api/generate` call is logged with the user ID (a random ID per extension install, sent as `X-User-Id`), platform, page URL, post text, the comments returned and the status (`ok`, `cached`, `limited`, `error`). These routes need `Authorization: Bearer <ADMIN_KEY>`:
 
@@ -58,31 +61,22 @@ Set `GEMINI_API_KEYS=key1,key2,...`. When a key hits its limit (429) it is put o
 ```bash
 cd backend
 bun install
-cp .env.example .env      # fill in GEMINI_API_KEY and ACCESS_KEYS
+cp .env.example .env      # fill in GEMINI_API_KEY and ADMIN_KEY
 bun run dev               # http://localhost:3000
 ```
 
 Then in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → pick `extension/`.
-Open the extension popup, keep `http://localhost:3000`, paste one of your `ACCESS_KEYS`, and press **Test connection**.
+The extension calls the URL in `API_URL` at the top of `extension/background.js`. To use a local backend, set it to `http://localhost:3000` and reload the extension.
 
 ## Deploy to Vercel
 
 1. Put `backend/` in a Git repo (or deploy the folder directly with the CLI).
 2. Create the Vercel project with **Root Directory = `backend`**. Vercel detects Hono from `src/index.ts`, and `vercel.json` sets the Bun runtime.
 3. Add Redis: set `REDIS_URL` to any Redis connection URL (`redis://user:pass@host:port`, or `rediss://` for TLS), e.g. from Redis Cloud, Upstash or the Vercel Marketplace (which sets `REDIS_URL` / `KV_URL`; both names work). Bun's built-in Redis client is used, so no extra package.
-4. Add environment variables: `GEMINI_API_KEY` (free key from https://aistudio.google.com/apikey), `ACCESS_KEYS` (comma separated), optionally `DAILY_LIMIT` (default 50 per key per day) and `GEMINI_MODEL`.
+4. Add environment variables: `GEMINI_API_KEY` (free key from https://aistudio.google.com/apikey), `ADMIN_KEY`, `REDIS_URL`, optionally `GEMINI_API_KEYS`, `DAILY_LIMIT` (default 50 per user per day), `IP_DAILY_LIMIT` (default 200) and `GEMINI_MODEL`.
 5. Deploy: `bunx vercel deploy --prod` from `backend/` (or push to Git).
 6. Check `https://<your-app>.vercel.app/health`: it should say `"runtime":"bun …"` and `"store":"redis"`.
-7. In the extension popup set Backend URL to `https://<your-app>.vercel.app` and Save.
-
-The manifest already allows `https://*.vercel.app/*`. If you use a custom domain, add it to `host_permissions` in `extension/manifest.json` and reload the extension.
-
-### Managing access keys without redeploying
-
-```
-SADD comment-ai:keys some-new-key      # redis-cli, or your provider's console
-SREM comment-ai:keys some-new-key
-```
+7. Set `API_URL` in `extension/background.js` and the matching entry in `host_permissions` in `extension/manifest.json` to your production URL (not a per-deployment URL, which is behind Vercel login), then reload the extension.
 
 ## Notes
 

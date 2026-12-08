@@ -242,7 +242,10 @@
       el("summary", {}, "Post text sent to AI"),
       el("textarea", { class: "cai-context-text", rows: "4" }, ctx.postText));
 
+    // Only the latest run may fill the list, so overlapping clicks never stack extra options.
+    let runId = 0;
     const run = async (fresh = false) => {
+      const current = ++runId;
       list.replaceChildren();
       status.textContent = "Writing comments…";
       const postText = contextPreview.querySelector("textarea").value.trim();
@@ -263,13 +266,14 @@
           fresh,
         },
       });
-      if (!panel) return;
+      if (!panel || current !== runId) return;
       if (!res?.ok) {
         status.textContent = res?.error || "Something went wrong.";
         return;
       }
       status.textContent = res.data.remaining != null ? `${res.data.remaining} left today` : "";
-      for (const comment of res.data.comments) {
+      list.replaceChildren();
+      for (const comment of res.data.comments.slice(0, 3)) {
         const body = el("div", { class: "cai-text", contenteditable: "true" }, comment);
         list.append(
           el("div", { class: "cai-item" },

@@ -1,7 +1,7 @@
 import { ApiError, GoogleGenAI } from "@google/genai";
 import { createHash } from "node:crypto";
 import { SYSTEM_PROMPT, buildUserPrompt } from "./prompt";
-import type { GenerateInput } from "./schema";
+import { VARIANTS, type GenerateInput } from "./schema";
 import { getStore } from "./store";
 
 // Several keys can be listed in GEMINI_API_KEYS (comma separated). When one hits its limit
@@ -109,7 +109,7 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
     .filter((c): c is string => typeof c === "string")
     .map((c) => c.trim())
     .filter(Boolean)
-    .slice(0, input.variants);
+    .slice(0, VARIANTS);
 }
 
 async function callGemini(apiKey: string, input: GenerateInput) {

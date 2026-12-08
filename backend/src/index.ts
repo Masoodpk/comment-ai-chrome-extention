@@ -8,12 +8,15 @@ import { BlockedError, generateComments, MODEL, NotConfiguredError, QuotaError, 
 import { getStore, hasRedis } from "./lib/store";
 import { logRequest, type RequestStatus } from "./lib/monitor";
 import admin from "./admin";
+import { dashboardHtml } from "./dashboard";
 
-type Env = { Variables: { accessKey: string; userId: string } };
+type Env = { Variables: { userId: string; ipHash: string } };
 
 const PREFIX = "comment-ai";
 const DAY = 60 * 60 * 24;
 const dailyLimit = () => Number(process.env.DAILY_LIMIT ?? 50);
+// Caps one network even if it fakes many user IDs.
+const ipDailyLimit = () => Number(process.env.IP_DAILY_LIMIT ?? 200);
 const today = () => new Date().toISOString().slice(0, 10);
 
 const app = new Hono<Env>();
@@ -25,14 +28,14 @@ app.use(
     // Extensions call from chrome-extension:// (and moz-extension:// on Firefox).
     origin: (origin) =>
       origin.startsWith("chrome-extension://") || origin.startsWith("moz-extension://") ? origin : null,
-    allowHeaders: ["Content-Type", "Authorization", "X-User-Id"],
+    allowHeaders: ["Content-Type", "X-User-Id"],
     allowMethods: ["GET", "POST", "OPTIONS"],
     maxAge: 86400,
   }),
 );
 
 app.get("/", (c) =>
-  c.json({ name: "comment-ai", ok: true, endpoints: ["GET /health", "GET /api/options", "POST /api/generate", "GET /api/usage", "GET /api/history", "GET /admin/*"] }),
+  c.json({ name: "comment-ai", ok: true, endpoints: ["GET /health", "GET /api/options", "POST /api/generate", "GET /api/usage", "GET /api/history", "GET /dashboard", "GET /admin/*"] }),
 );
 
 app.get("/health", (c) =>
@@ -41,31 +44,30 @@ app.get("/health", (c) =>
 
 app.get("/api/options", (c) => c.json({ platforms: PLATFORMS, tones: TONES, lengths: LENGTHS }));
 
-// --- auth: Authorization: Bearer <access key> ---
+// Admin dashboard (the page is public; its data needs the admin key).
+app.get("/dashboard", (c) => c.html(dashboardHtml));
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+
+// --- who is calling: the extension sends a random ID per install (no login, no access key) ---
 app.use("/api/*", async (c, next) => {
   if (c.req.method === "OPTIONS" || c.req.path === "/api/options") return next();
-  const key = c.req.header("Authorization")?.replace(/^Bearer\s+/i, "").trim();
-  if (!key) throw new HTTPException(401, { message: "Missing access key" });
-  const envKeys = (process.env.ACCESS_KEYS ?? "").split(",").map((k) => k.trim()).filter(Boolean);
-  const valid = envKeys.includes(key) || (await getStore().isMember(`${PREFIX}:keys`, key));
-  if (!valid) throw new HTTPException(401, { message: "Invalid access key" });
-  c.set("accessKey", key);
-  // The extension sends a random per-install ID; requests without one are grouped by access key.
   const userId = c.req.header("X-User-Id")?.trim();
-  c.set("userId", userId && /^[\w-]{1,64}$/.test(userId) ? userId : `key-${keyId(key)}`);
+  if (!userId || !/^[\w-]{8,64}$/.test(userId)) throw new HTTPException(400, { message: "Missing user ID" });
+  c.set("userId", userId);
+  const ip = c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || c.req.header("x-real-ip") || "local";
+  // Only a hash is kept, enough to spot abuse from one network without storing the address.
+  c.set("ipHash", sha256(`comment-ai:${ip}`).slice(0, 16));
   await next();
 });
 
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
-const keyId = (key: string) => sha256(key).slice(0, 16);
-
 app.get("/api/usage", async (c) => {
-  const used = (await getStore().get<number>(`${PREFIX}:usage:${keyId(c.get("accessKey"))}:${today()}`)) ?? 0;
+  const used = (await getStore().get<number>(`${PREFIX}:usage:${c.get("userId")}:${today()}`)) ?? 0;
   return c.json({ used, limit: dailyLimit(), remaining: Math.max(0, dailyLimit() - used) });
 });
 
 app.get("/api/history", async (c) => {
-  const items = await getStore().list(`${PREFIX}:history:${keyId(c.get("accessKey"))}`, 20);
+  const items = await getStore().list(`${PREFIX}:history:${c.get("userId")}`, 20);
   return c.json({ items });
 });
 
@@ -77,13 +79,13 @@ app.post("/api/generate", async (c) => {
   }
   const { pageUrl, ...input } = parsed.data;
   const store = getStore();
-  const id = keyId(c.get("accessKey"));
+  const id = c.get("userId");
   const started = Date.now();
   const log = (status: RequestStatus, extra: { comments?: string[]; error?: string } = {}) =>
     logRequest({
       at: new Date().toISOString(),
-      userId: c.get("userId"),
-      keyId: id,
+      userId: id,
+      ipHash: c.get("ipHash"),
       platform: input.platform,
       pageUrl,
       tone: input.tone,
@@ -108,16 +110,19 @@ app.post("/api/generate", async (c) => {
 
   // Only successful generations count toward the daily limit.
   const usageKey = `${PREFIX}:usage:${id}:${today()}`;
-  if (((await store.get<number>(usageKey)) ?? 0) >= dailyLimit()) {
-    const error = `Daily limit of ${dailyLimit()} generations reached`;
+  const ipUsageKey = `${PREFIX}:ip-usage:${c.get("ipHash")}:${today()}`;
+  const [used, ipUsed] = await Promise.all([store.get<number>(usageKey), store.get<number>(ipUsageKey)]);
+  if ((used ?? 0) >= dailyLimit() || (ipUsed ?? 0) >= ipDailyLimit()) {
+    const error = "Daily limit reached. Try again tomorrow.";
     await log("limited", { error });
     return c.json({ error }, 429);
   }
 
   try {
     const comments = await generateComments(input);
-    const [used] = await Promise.all([
+    const [usedNow] = await Promise.all([
       store.incr(usageKey, DAY),
+      store.incr(ipUsageKey, DAY),
       store.set(cacheKey, comments, 600),
       store.pushLimited(
         `${PREFIX}:history:${id}`,
@@ -126,7 +131,7 @@ app.post("/api/generate", async (c) => {
       ),
       log("ok", { comments }),
     ]);
-    return c.json({ comments, cached: false, remaining: Math.max(0, dailyLimit() - used) });
+    return c.json({ comments, cached: false, remaining: Math.max(0, dailyLimit() - usedNow) });
   } catch (err) {
     // The log keeps upstream details for debugging; the user only sees the short message.
     const error = err instanceof UpstreamError && err.detail ? err.detail : err instanceof Error ? err.message : String(err);

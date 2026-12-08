@@ -12,7 +12,7 @@ export type RequestLog = {
   id: string;
   at: string;
   userId: string;
-  keyId: string;
+  ipHash: string;
   platform: GenerateInput["platform"];
   pageUrl?: string;
   tone: GenerateInput["tone"];

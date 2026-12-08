@@ -8,8 +8,6 @@
   <h1>✨ Comment AI</h1>
   <label class="inline site"><input id="siteToggle" type="checkbox" checked /> <span>On for <b id="siteName">this site</b></span></label>
   <form id="form">
-    <label>Backend URL <input name="apiUrl" type="url" placeholder="https://your-app.vercel.app" required /></label>
-    <label>Access key <input name="accessKey" type="password" placeholder="From ACCESS_KEYS on the server" /></label>
     <div class="grid">
       <label>Tone
         <select name="tone">
@@ -21,12 +19,10 @@
         <select name="length"><option>short</option><option>medium</option><option>long</option></select>
       </label>
       <label>Language <input name="language" placeholder="auto" /></label>
-      <label>Variants <input name="variants" type="number" min="1" max="5" /></label>
     </div>
     <label class="inline"><input name="emojis" type="checkbox" /> Allow emojis</label>
     <label>Always add (optional) <textarea name="instructions" rows="2" placeholder="e.g. I'm a frontend dev, keep it casual"></textarea></label>
     <button type="submit">Save</button>
-    <button type="button" id="test">Test connection</button>
   </form>
   <p id="status"></p>
   <p class="hint">Click into a comment or reply box on any website and press <b>✨ AI</b> (or Alt+C). Email, chat and document editors are skipped. If no button shows, select the post text and right-click.</p>
