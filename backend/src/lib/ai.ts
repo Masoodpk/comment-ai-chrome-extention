@@ -27,9 +27,6 @@ export const geminiKeyEntries = () => {
 };
 export const geminiKeys = () => geminiKeyEntries().map((e) => e.key);
 
-// Each request starts at the next key, so load is spread and no single key hits its
-// per-minute limit first.
-let rotation = 0;
 
 const clients = new Map<string, GoogleGenAI>();
 const getClient = (apiKey: string) => {
@@ -153,10 +150,10 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
 
   const store = getStore();
   const cooling = await Promise.all(keys.map((k) => store.get<Cooldown | number>(cooldownKey(k))));
-  const ready = keys.filter((_, i) => !cooling[i]);
-  if (!ready.length) throw new QuotaError("Gemini free-tier limit reached on all keys. Try again later.");
-  const start = rotation++ % ready.length;
-  const available = [...ready.slice(start), ...ready.slice(0, start)];
+  // Keys are used in order: the first available key serves every request until it is limited,
+  // then the next one takes over. The others stay untouched as backups.
+  const available = keys.filter((_, i) => !cooling[i]);
+  if (!available.length) throw new QuotaError("Gemini free-tier limit reached on all keys. Try again later.");
 
   let text: string | undefined;
   let lastError: Error | undefined;

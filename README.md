@@ -54,7 +54,7 @@ The log keeps the newest `MONITOR_MAX_LOGS` requests (default 2000) and 200 per 
 
 ### Several Gemini keys
 
-Add keys as `GEMINI_API_KEY`, `GEMINI_API_KEY1`, `GEMINI_API_KEY2`... (or comma separated in `GEMINI_API_KEYS`). Each request starts on the next key in turn. When a key hits its limit (429) it is put on cooldown (Gemini's retry delay for a per-minute limit, or until the midnight Pacific reset for the daily quota) and the next key is tried in the same request, so the user only sees a normal response. Overloaded (5xx) or timed-out keys (12 s) also fall through to the next key.
+Add keys as `GEMINI_API_KEY`, `GEMINI_API_KEY1`, `GEMINI_API_KEY2`... (or comma separated in `GEMINI_API_KEYS`). Keys are used in order: key 1 serves every request until it hits a limit, then key 2 takes over, then key 3. When a key hits its limit (429) it is put on cooldown (Gemini's retry delay for a per-minute limit, or until the midnight Pacific reset for the daily quota) and the next key is tried in the same request, so the user only sees a normal response. Overloaded (5xx) or timed-out keys (12 s) also fall through to the next key.
 
 The dashboard's **Gemini keys** table shows each key's status (available, daily limit reached, per-minute limit, rejected, timed out) and when it comes back, requests served today (Gemini's quota day, midnight to midnight Pacific), limit hits, errors, the last 7 days and the last error. A red banner appears at the top while any key is limited. Set `GEMINI_KEY_DAILY_QUOTA` (e.g. `500`) to also draw a used/limit bar for each key. Free-tier quota is per Google Cloud project, so create each key in a different project. Cooldowns are kept in Redis; without Redis they only last until the server restarts.
 
