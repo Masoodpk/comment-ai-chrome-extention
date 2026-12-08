@@ -8,18 +8,24 @@ import { getStore } from "./store";
 // When one hits its limit it is put on cooldown in the store and the next key is used in the
 // same request. Free-tier limits are per Google Cloud project, so each key must come from a
 // different project to add quota.
-export const geminiKeys = () => {
+/** Each key with the env variable it came from, so the dashboard can say which account it is. */
+export const geminiKeyEntries = () => {
   const numbered = Object.keys(process.env)
     .map((name) => name.match(/^GEMINI_API_KEY_?(\d+)$/))
     .filter((m): m is RegExpMatchArray => !!m)
     .sort((a, b) => Number(a[1]) - Number(b[1]))
-    .map((m) => process.env[m[0]]!);
-  const all = [process.env.GEMINI_API_KEYS ?? "", process.env.GEMINI_API_KEY ?? "", ...numbered]
-    .flatMap((v) => v.split(","))
-    .map((k) => k.trim())
-    .filter(Boolean);
-  return [...new Set(all)];
+    .map((m) => m[0]);
+  const seen = new Set<string>();
+  return ["GEMINI_API_KEYS", "GEMINI_API_KEY", ...numbered].flatMap((name) => {
+    const values = (process.env[name] ?? "").split(",").map((k) => k.trim()).filter(Boolean);
+    return values.flatMap((key, i) => {
+      if (seen.has(key)) return [];
+      seen.add(key);
+      return [{ key, name: values.length > 1 ? `${name}[${i}]` : name }];
+    });
+  });
 };
+export const geminiKeys = () => geminiKeyEntries().map((e) => e.key);
 
 // Each request starts at the next key, so load is spread and no single key hits its
 // per-minute limit first.
@@ -40,8 +46,41 @@ const getClient = (apiKey: string) => {
   return client;
 };
 
-const cooldownKey = (apiKey: string) =>
-  `comment-ai:gemini-cooldown:${createHash("sha256").update(apiKey).digest("hex").slice(0, 16)}`;
+const keyId = (apiKey: string) => createHash("sha256").update(apiKey).digest("hex").slice(0, 16);
+const cooldownKey = (apiKey: string) => `comment-ai:gemini-cooldown:${keyId(apiKey)}`;
+
+// Per-key usage, counted per Gemini quota day (midnight to midnight Pacific) and kept 8 days.
+const pacificDay = (date = new Date()) => date.toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });
+const usageKey = (day: string) => `comment-ai:gemini-usage:${day}`;
+const LAST_ERROR = "comment-ai:gemini-last-error";
+type Outcome = "ok" | "limited" | "error";
+
+async function recordUsage(apiKey: string, outcome: Outcome, error?: { status?: number; message: string }) {
+  try {
+    const store = getStore();
+    await Promise.all([
+      store.hincr(usageKey(pacificDay()), `${keyId(apiKey)}:${outcome}`, 8 * 24 * 60 * 60),
+      error && store.hset(LAST_ERROR, keyId(apiKey), { at: new Date().toISOString(), ...error, message: readableError(error.message) }),
+    ]);
+  } catch (err) {
+    console.error("Couldn't record Gemini key usage:", err); // never fail a request over stats
+  }
+}
+
+// Gemini errors arrive as a JSON body; keep just its message for the dashboard.
+function readableError(message: string) {
+  try {
+    return String(JSON.parse(message).error?.message ?? message).slice(0, 300);
+  } catch {
+    return message.slice(0, 300);
+  }
+}
+
+type CooldownReason = "daily" | "minute" | "invalid" | "timeout";
+type Cooldown = { until: number; since: number; reason: CooldownReason };
+// Older entries stored only the end time as a number.
+const readCooldown = (v: Cooldown | number | null): Cooldown | null =>
+  v === null ? null : typeof v === "number" ? { until: v, since: v, reason: "minute" } : v;
 
 // Gemini's daily free-tier quota resets at midnight Pacific time.
 function secondsUntilPacificMidnight() {
@@ -53,22 +92,44 @@ function secondsUntilPacificMidnight() {
 }
 
 // A daily quota waits until it resets; a per-minute one uses Gemini's retryDelay.
-function cooldownSeconds(err: ApiError) {
-  if (/PerDay/i.test(err.message)) return secondsUntilPacificMidnight();
+function quotaCooldown(err: ApiError): [number, CooldownReason] {
+  if (/PerDay/i.test(err.message)) return [secondsUntilPacificMidnight(), "daily"];
   const retry = err.message.match(/"retryDelay":\s*"(\d+)s"/);
-  return retry ? Math.max(5, Number(retry[1])) : 60;
+  return [retry ? Math.max(5, Number(retry[1])) : 60, "minute"];
 }
 
-async function setCooldown(apiKey: string, seconds: number) {
-  await getStore().set(cooldownKey(apiKey), Date.now() + seconds * 1000, seconds);
+async function setCooldown(apiKey: string, seconds: number, reason: CooldownReason) {
+  const now = Date.now();
+  await getStore().set(cooldownKey(apiKey), { until: now + seconds * 1000, since: now, reason } satisfies Cooldown, seconds);
 }
 
-/** Masked keys with their cooldown state, for the admin API. */
+/** Every key's state and usage, for the admin API. Keys are masked. */
 export async function geminiKeyStatus() {
+  const store = getStore();
+  const days = Array.from({ length: 7 }, (_, i) => pacificDay(new Date(Date.now() - i * 86_400_000)));
+  const [usage, lastErrors] = await Promise.all([
+    Promise.all(days.map((day) => store.hgetall<number>(usageKey(day)))),
+    store.hgetall<{ at: string; status?: number; message: string }>(LAST_ERROR),
+  ]);
+  const quota = Number(process.env.GEMINI_KEY_DAILY_QUOTA) || null;
   return Promise.all(
-    geminiKeys().map(async (apiKey, i) => {
-      const until = await getStore().get<number>(cooldownKey(apiKey));
-      return { index: i, key: `…${apiKey.slice(-4)}`, available: !until, cooldownUntil: until ? new Date(until).toISOString() : null };
+    geminiKeyEntries().map(async ({ key: apiKey, name }, i) => {
+      const id = keyId(apiKey);
+      const cooldown = readCooldown(await store.get<Cooldown | number>(cooldownKey(apiKey)));
+      const count = (dayUsage: Record<string, number>, outcome: Outcome) => Number(dayUsage[`${id}:${outcome}`] ?? 0);
+      return {
+        index: i,
+        name,
+        key: `…${apiKey.slice(-4)}`,
+        available: !cooldown,
+        state: cooldown?.reason ?? "available",
+        cooldownSince: cooldown ? new Date(cooldown.since).toISOString() : null,
+        cooldownUntil: cooldown ? new Date(cooldown.until).toISOString() : null,
+        today: { ok: count(usage[0]!, "ok"), limited: count(usage[0]!, "limited"), error: count(usage[0]!, "error") },
+        dailyQuota: quota,
+        last7Days: days.map((day, d) => ({ day, ok: count(usage[d]!, "ok") })).reverse(),
+        lastError: lastErrors[id] ?? null,
+      };
     }),
   );
 }
@@ -91,7 +152,7 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
   if (!keys.length) throw new NotConfiguredError("GEMINI_API_KEY is not set");
 
   const store = getStore();
-  const cooling = await Promise.all(keys.map((k) => store.get<number>(cooldownKey(k))));
+  const cooling = await Promise.all(keys.map((k) => store.get<Cooldown | number>(cooldownKey(k))));
   const ready = keys.filter((_, i) => !cooling[i]);
   if (!ready.length) throw new QuotaError("Gemini free-tier limit reached on all keys. Try again later.");
   const start = rotation++ % ready.length;
@@ -102,6 +163,7 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
   for (const [i, apiKey] of available.entries()) {
     try {
       text = await callGemini(apiKey, input);
+      await recordUsage(apiKey, "ok");
       lastError = undefined;
       break;
     } catch (err) {
@@ -110,25 +172,32 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
         // Timeouts and network errors: try the next key right away.
         if (err instanceof BlockedError || err instanceof SyntaxError) throw err;
         console.error(`${label} failed: ${err}`);
+        const timedOut = err instanceof Error && err.name === "AbortError";
+        await recordUsage(apiKey, "error", { message: timedOut ? "Timed out" : String(err) });
         // A key that timed out is skipped briefly so the next users don't wait on it too.
-        if (err instanceof Error && err.name === "AbortError") await setCooldown(apiKey, 30);
+        if (timedOut) await setCooldown(apiKey, 30, "timeout");
         lastError = new UpstreamError("AI request failed", String(err).slice(0, 500));
         if (i < available.length - 1) console.warn("Switching to the next Gemini key");
         continue;
       }
       if (err.status === 429) {
-        const seconds = cooldownSeconds(err);
-        console.warn(`${label} hit its limit, cooling down ${seconds}s`);
-        await setCooldown(apiKey, seconds);
+        const [seconds, reason] = quotaCooldown(err);
+        console.warn(`${label} hit its ${reason} limit, cooling down ${seconds}s`);
+        await Promise.all([
+          setCooldown(apiKey, seconds, reason),
+          recordUsage(apiKey, "limited", { status: 429, message: err.message }),
+        ]);
         lastError = new QuotaError("Gemini free-tier limit reached on all keys. Try again later.");
       } else if (err.status === 400 || err.status === 401 || err.status === 403) {
         console.error(`${label} rejected the request (${err.status}): ${err.message}`);
+        await recordUsage(apiKey, "error", { status: err.status, message: err.message });
         // A bad key gets skipped for 10 minutes; a bad model or request fails on every key anyway.
-        if (err.status !== 400 || /API key/i.test(err.message)) await setCooldown(apiKey, 600);
+        if (err.status !== 400 || /API key/i.test(err.message)) await setCooldown(apiKey, 600, "invalid");
         lastError = new NotConfiguredError("Gemini key or model is invalid");
       } else {
         // 500/503 (Gemini overloaded): no cooldown, just try the next key.
         console.error(`${label} error ${err.status}: ${err.message}`);
+        await recordUsage(apiKey, "error", { status: err.status, message: err.message });
         lastError = new UpstreamError("AI request failed", `Gemini ${err.status}: ${err.message.slice(0, 500)}`);
       }
       if (i < available.length - 1) console.warn("Switching to the next Gemini key");

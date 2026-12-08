@@ -12,7 +12,7 @@ export interface Store {
   isMember(setKey: string, member: string): Promise<boolean>;
   pushLimited(listKey: string, value: unknown, max: number): Promise<void>;
   list<T>(listKey: string, count: number, offset?: number): Promise<T[]>;
-  hincr(hashKey: string, field: string): Promise<void>;
+  hincr(hashKey: string, field: string, ttlSeconds?: number): Promise<void>;
   hset(hashKey: string, field: string, value: unknown): Promise<void>;
   hgetall<T>(hashKey: string): Promise<Record<string, T>>;
 }
@@ -51,8 +51,9 @@ class RedisStore implements Store {
   async list<T>(listKey: string, count: number, offset = 0) {
     return (await this.redis.lrange(listKey, offset, offset + count - 1)).map((raw) => decode<T>(raw));
   }
-  async hincr(hashKey: string, field: string) {
-    await this.redis.hincrby(hashKey, field, 1);
+  async hincr(hashKey: string, field: string, ttlSeconds?: number) {
+    const count = await this.redis.hincrby(hashKey, field, 1);
+    if (ttlSeconds && count === 1) await this.redis.expire(hashKey, ttlSeconds);
   }
   async hset(hashKey: string, field: string, value: unknown) {
     await this.redis.hset(hashKey, { [field]: encode(value) });
@@ -99,13 +100,13 @@ class MemoryStore implements Store {
   async list<T>(listKey: string, count: number, offset = 0) {
     return (((this.read(listKey) as T[]) ?? []) as T[]).slice(offset, offset + count);
   }
-  private hash(hashKey: string) {
+  private hash(hashKey: string, ttlSeconds?: number) {
     let hash = this.read(hashKey) as Record<string, unknown> | undefined;
-    if (!hash) this.data.set(hashKey, { value: (hash = {}) });
+    if (!hash) this.data.set(hashKey, { value: (hash = {}), expires: ttlSeconds ? Date.now() + ttlSeconds * 1000 : undefined });
     return hash;
   }
-  async hincr(hashKey: string, field: string) {
-    const hash = this.hash(hashKey);
+  async hincr(hashKey: string, field: string, ttlSeconds?: number) {
+    const hash = this.hash(hashKey, ttlSeconds);
     hash[field] = ((hash[field] as number | undefined) ?? 0) + 1;
   }
   async hset(hashKey: string, field: string, value: unknown) {

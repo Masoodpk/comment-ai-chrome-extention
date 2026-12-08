@@ -50,7 +50,7 @@ export const dashboardHtml = /* html */ `<!doctype html>
   tbody tr.row:hover { background: var(--accent-soft); }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
   .snippet { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
+  .pill { display: inline-block; white-space: nowrap; padding: 1px 8px; border-radius: 999px; font-size: 12px; border: 1px solid currentColor; }
   .s-ok { color: var(--ok); } .s-cached { color: var(--accent); } .s-limited { color: var(--warn); } .s-error { color: var(--err); }
   .detail td { background: var(--bg); }
   .detail pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 10px; font: inherit; }
@@ -64,7 +64,17 @@ export const dashboardHtml = /* html */ `<!doctype html>
   #login { max-width: 380px; margin: 80px auto; }
   #login input { width: 100%; margin: 8px 0 12px; }
   .err { color: var(--err); }
-  .keys li { margin: 4px 0; }
+  .alerts { display: grid; gap: 8px; margin-bottom: 16px; }
+  .alert { border: 1px solid var(--err); background: color-mix(in srgb, var(--err) 10%, var(--card)); color: var(--text); border-radius: 10px; padding: 10px 14px; }
+  .alert.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--card)); }
+  .s-available { color: var(--ok); } .s-daily, .s-invalid { color: var(--err); } .s-minute, .s-timeout { color: var(--warn); }
+  .keyname { font-weight: 600; }
+  .spark { display: flex; align-items: flex-end; gap: 2px; height: 28px; }
+  .spark i { display: block; width: 8px; min-height: 2px; background: var(--accent); border-radius: 2px 2px 0 0; }
+  .spark i.today { background: var(--ok); }
+  .quota { height: 6px; background: var(--accent-soft); border-radius: 3px; overflow: hidden; margin-top: 4px; width: 120px; }
+  .quota div { height: 100%; background: var(--accent); }
+  .lasterr { max-width: 280px; font-size: 12px; }
 </style>
 </head>
 <body>
@@ -84,6 +94,7 @@ export const dashboardHtml = /* html */ `<!doctype html>
   </form>
 
   <div id="app" hidden>
+    <div class="alerts" id="alerts"></div>
     <div class="tiles">
       <div class="card tile"><div class="value" id="tTotal">–</div><div class="label">Requests logged</div></div>
       <div class="card tile"><div class="value" id="tUsers">–</div><div class="label">Users</div></div>
@@ -94,7 +105,15 @@ export const dashboardHtml = /* html */ `<!doctype html>
 
     <div class="grid2">
       <div class="card"><h2>Platforms</h2><div id="platforms"></div></div>
-      <div class="card"><h2>Status</h2><div id="statuses"></div><h2 style="margin-top:16px">Gemini keys</h2><ul class="keys mono" id="keys"></ul></div>
+      <div class="card"><h2>Status</h2><div id="statuses"></div></div>
+    </div>
+
+    <div class="card" style="margin-bottom:16px">
+      <h2>Gemini keys <span class="muted" style="text-transform:none;letter-spacing:0" id="keysDay"></span></h2>
+      <div class="scroll"><table>
+        <thead><tr><th>Key</th><th>Status</th><th>Used today</th><th>Limit hits today</th><th>Errors today</th><th>Last 7 days</th><th>Last error</th></tr></thead>
+        <tbody id="keys"></tbody>
+      </table></div>
     </div>
 
     <div class="card" style="margin-bottom:16px">
@@ -189,9 +208,7 @@ export const dashboardHtml = /* html */ `<!doctype html>
       $("tKeys").textContent = avail + " / " + stats.geminiKeys.length;
       bars($("platforms"), stats.platforms, PLATFORMS);
       bars($("statuses"), st, ["ok", "cached", "limited", "error"]);
-      $("keys").replaceChildren.apply($("keys"), stats.geminiKeys.map(function (k) {
-        return h("li", { text: k.key + "  " + (k.available ? "available" : "cooling down until " + new Date(k.cooldownUntil).toLocaleTimeString()) });
-      }));
+      renderKeys(stats.geminiKeys);
       $("users").replaceChildren.apply($("users"), users.length ? users.map(function (u) {
         return h("tr", { class: "row", title: "Show this user's requests", onclick: function () { $("fUser").value = u.userId; loadRequests(true); $("requests").scrollIntoView({ behavior: "smooth" }); } }, [
           h("td", { class: "mono", text: u.userId }),
@@ -200,6 +217,59 @@ export const dashboardHtml = /* html */ `<!doctype html>
         ]);
       }) : [h("tr", {}, [h("td", { colspan: "3", class: "muted", text: "No users yet" })])]);
     });
+  }
+
+  var STATE_LABEL = { available: "available", daily: "daily limit reached", minute: "per-minute limit", invalid: "key rejected", timeout: "timed out" };
+  function when(iso) {
+    var d = new Date(iso), mins = Math.max(0, Math.round((d.getTime() - Date.now()) / 60000));
+    var left = mins >= 60 ? Math.floor(mins / 60) + "h " + (mins % 60) + "m" : mins + "m";
+    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " (in " + left + ")";
+  }
+  function keyLabel(k) { return "Key " + (k.index + 1) + " (" + k.name + ", " + k.key + ")"; }
+
+  function renderKeys(keys) {
+    $("keysDay").textContent = "· today = Gemini quota day, resets at midnight Pacific (" + new Date(nextPacificMidnight()).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " your time)";
+    var alerts = keys.filter(function (k) { return !k.available; }).map(function (k) {
+      var msg = k.state === "daily"
+        ? keyLabel(k) + " reached its daily Gemini limit at " + new Date(k.cooldownSince).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + (k.today.ok ? " after " + k.today.ok + " requests" : "") + ". It is skipped until it resets at " + when(k.cooldownUntil) + "."
+        : k.state === "invalid"
+        ? keyLabel(k) + " was rejected by Gemini (invalid or disabled key). Retrying at " + when(k.cooldownUntil) + "."
+        : keyLabel(k) + " is paused (" + STATE_LABEL[k.state] + ") until " + when(k.cooldownUntil) + ".";
+      return h("div", { class: "alert" + (k.state === "daily" || k.state === "invalid" ? "" : " warn"), text: "⚠ " + msg });
+    });
+    var avail = keys.filter(function (k) { return k.available; }).length;
+    if (keys.length && !avail) alerts.unshift(h("div", { class: "alert", text: "⛔ All Gemini keys are limited: users are getting 'limit reached' errors right now." }));
+    $("alerts").replaceChildren.apply($("alerts"), alerts);
+
+    $("keys").replaceChildren.apply($("keys"), keys.length ? keys.map(function (k) {
+      var max = Math.max.apply(null, [1].concat(k.last7Days.map(function (d) { return d.ok; })));
+      var used = [h("div", { text: String(k.today.ok) + (k.dailyQuota ? " / " + k.dailyQuota : "") })];
+      if (k.dailyQuota) used.push(h("div", { class: "quota" }, [h("div", { style: "width:" + Math.min(100, (k.today.ok / k.dailyQuota) * 100) + "%" })]));
+      return h("tr", {}, [
+        h("td", {}, [h("div", { class: "keyname", text: "Key " + (k.index + 1) }), h("div", { class: "muted mono", text: k.name + " · " + k.key })]),
+        h("td", {}, [
+          h("span", { class: "pill s-" + k.state, text: STATE_LABEL[k.state] || k.state }),
+          !k.available && h("div", { class: "muted", style: "font-size:12px", text: "until " + when(k.cooldownUntil) }),
+        ]),
+        h("td", {}, used),
+        h("td", { class: k.today.limited ? "s-limited" : "", text: String(k.today.limited) }),
+        h("td", { class: k.today.error ? "s-error" : "", text: String(k.today.error) }),
+        h("td", {}, [h("div", { class: "spark" }, k.last7Days.map(function (d, i) {
+          return h("i", { class: i === k.last7Days.length - 1 ? "today" : "", title: d.day + ": " + d.ok + " requests", style: "height:" + Math.max(2, (d.ok / max) * 28) + "px" });
+        }))]),
+        h("td", { class: "lasterr" }, k.lastError ? [
+          h("div", { class: "muted", text: ago(k.lastError.at) + (k.lastError.status ? " · " + k.lastError.status : "") }),
+          h("div", { class: "snippet", title: k.lastError.message, text: k.lastError.message }),
+        ] : [h("span", { class: "muted", text: "–" })]),
+      ]);
+    }) : [h("tr", {}, [h("td", { colspan: "7", class: "muted", text: "No Gemini keys configured" })])]);
+  }
+
+  function nextPacificMidnight() {
+    var now = new Date();
+    var pac = new Date(now.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));
+    var mid = new Date(pac); mid.setHours(24, 0, 0, 0);
+    return now.getTime() + (mid.getTime() - pac.getTime());
   }
 
   function detailRow(r) {
@@ -259,6 +329,9 @@ export const dashboardHtml = /* html */ `<!doctype html>
     $("login").hidden = true;
     return loadStats().then(function () {
       $("app").hidden = false; $("refresh").hidden = false; $("logout").hidden = false;
+      // Keep key status fresh so a limit shows up without reloading.
+      clearInterval(start.timer);
+      start.timer = setInterval(function () { if (adminKey && !document.hidden) loadStats().catch(function () {}); }, 60000);
       return loadRequests(true);
     }).catch(function (e) {
       if (e.status === 401 || e.status === 503) { store.set(""); adminKey = ""; showLogin(e.message); }
