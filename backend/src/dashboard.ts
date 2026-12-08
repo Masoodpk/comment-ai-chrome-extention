@@ -4,11 +4,12 @@
  * websites, so everything is rendered with textContent, never innerHTML.
  */
 export const dashboardHtml = /* html */ `<!doctype html>
-<html lang="en">
+<html lang="en" translate="no">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="robots" content="noindex" />
+<meta name="google" content="notranslate" />
 <title>Comment AI Monitor</title>
 <style>
   :root {
@@ -59,6 +60,10 @@ export const dashboardHtml = /* html */ `<!doctype html>
   .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .filters input[type=search] { flex: 1 1 200px; }
   .scroll { overflow-x: auto; }
+  /* Long tables scroll inside their card with the header row kept visible. */
+  .scroll.tall { max-height: min(560px, 70vh); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); }
+  .scroll.short { max-height: min(320px, 50vh); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); }
+  .scroll.tall thead th, .scroll.short thead th { position: sticky; top: 0; z-index: 1; background: var(--card); box-shadow: inset 0 -1px 0 var(--line); }
   .muted { color: var(--muted); }
   .center { text-align: center; padding: 12px; }
   #login { max-width: 380px; margin: 80px auto; }
@@ -118,7 +123,7 @@ export const dashboardHtml = /* html */ `<!doctype html>
 
     <div class="card" style="margin-bottom:16px">
       <h2>Users</h2>
-      <div class="scroll"><table>
+      <div class="scroll short"><table>
         <thead><tr><th>User ID</th><th>Requests</th><th>Last seen</th></tr></thead>
         <tbody id="users"></tbody>
       </table></div>
@@ -133,7 +138,7 @@ export const dashboardHtml = /* html */ `<!doctype html>
         <input id="fQ" type="search" placeholder="Search post text or URL" />
         <button id="clear">Clear</button>
       </div>
-      <div class="scroll"><table>
+      <div class="scroll tall" id="reqScroll"><table>
         <thead><tr><th>Time</th><th>User</th><th>Platform</th><th>Status</th><th>Post</th></tr></thead>
         <tbody id="requests"></tbody>
       </table></div>
@@ -178,8 +183,8 @@ export const dashboardHtml = /* html */ `<!doctype html>
     if (!iso) return "–";
     var s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
     if (s < 60) return s + "s ago";
-    if (s < 3600) return Math.round(s / 60) + "m ago";
-    if (s < 86400) return Math.round(s / 3600) + "h ago";
+    if (s < 3600) return Math.round(s / 60) + " min ago";
+    if (s < 86400) return Math.round(s / 3600) + " hr ago";
     return new Date(iso).toLocaleDateString();
   }
   var short = function (id) { return id.length > 13 ? id.slice(0, 8) + "…" + id.slice(-4) : id; };
@@ -222,7 +227,7 @@ export const dashboardHtml = /* html */ `<!doctype html>
   var STATE_LABEL = { available: "available", daily: "daily limit reached", minute: "per-minute limit", invalid: "key rejected", timeout: "timed out" };
   function when(iso) {
     var d = new Date(iso), mins = Math.max(0, Math.round((d.getTime() - Date.now()) / 60000));
-    var left = mins >= 60 ? Math.floor(mins / 60) + "h " + (mins % 60) + "m" : mins + "m";
+    var left = mins >= 60 ? Math.floor(mins / 60) + " hr " + (mins % 60) + " min" : mins + " min";
     return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) + " (in " + left + ")";
   }
   function keyLabel(k) { return "Key " + (k.index + 1) + " (" + k.name + ", " + k.key + ")"; }
@@ -303,7 +308,7 @@ export const dashboardHtml = /* html */ `<!doctype html>
   }
 
   function loadRequests(reset) {
-    if (reset) { nextOffset = 0; $("requests").replaceChildren(); }
+    if (reset) { nextOffset = 0; $("requests").replaceChildren(); $("reqScroll").scrollTop = 0; }
     var q = new URLSearchParams({ limit: "50", offset: String(nextOffset) });
     if ($("fUser").value.trim()) q.set("userId", $("fUser").value.trim());
     if ($("fPlatform").value) q.set("platform", $("fPlatform").value);
@@ -346,6 +351,14 @@ export const dashboardHtml = /* html */ `<!doctype html>
   $("logout").addEventListener("click", function () { store.set(""); adminKey = ""; showLogin(); });
   $("refresh").addEventListener("click", function () { loadStats(); loadRequests(true); });
   $("more").addEventListener("click", function () { loadRequests(false); });
+  // Reaching the bottom of the requests list loads older ones.
+  var loadingMore = false;
+  $("reqScroll").addEventListener("scroll", function () {
+    var el = $("reqScroll");
+    if (loadingMore || $("more").hidden || el.scrollTop + el.clientHeight < el.scrollHeight - 40) return;
+    loadingMore = true;
+    loadRequests(false).finally(function () { loadingMore = false; });
+  });
   $("clear").addEventListener("click", function () {
     $("fUser").value = ""; $("fPlatform").value = ""; $("fStatus").value = ""; $("fQ").value = ""; loadRequests(true);
   });
