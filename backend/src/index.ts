@@ -95,6 +95,7 @@ app.post("/api/generate", async (c) => {
       author: input.author,
       replyTo: input.replyTo,
       instructions: input.instructions,
+      images: input.images?.map((i) => i.url),
       status,
       ms: Date.now() - started,
       ...extra,

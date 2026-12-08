@@ -167,6 +167,37 @@
     return text.replace(/\n{3,}/g, "\n\n").replace(/[ \t]+/g, " ").trim().slice(0, MAX_CONTEXT);
   }
 
+  // The post's own images (photos, posters, screenshots), largest first. Skips avatars, logos,
+  // emojis, icons and anything in the comment section. YouTube is a video, so it has none.
+  const NOT_POST_IMAGE = /avatar|profile|logo|emoji|icon|actor|entity-?photo|presence|badge|reaction|thumbnail-author/i;
+  const USELESS_ALT = /^(no alternative text|image|photo|picture|graphical user interface|undefined)/i;
+  function extractImages(container, commentEls) {
+    if (!container || PLATFORM === "youtube") return [];
+    const seen = new Set();
+    const area = (img) => {
+      const r = img.getBoundingClientRect();
+      return r.width * r.height;
+    };
+    return [...container.querySelectorAll("img")]
+      .filter((img) => {
+        const src = img.currentSrc || img.src;
+        if (!/^https:\/\//.test(src) || seen.has(src)) return false;
+        if (commentEls.some((c) => c.contains(img))) return false;
+        const r = img.getBoundingClientRect();
+        if (r.width < 160 || r.height < 120) return false;
+        const hint = `${typeof img.className === "string" ? img.className : ""} ${img.alt} ${img.parentElement?.className || ""}`;
+        if (NOT_POST_IMAGE.test(hint)) return false;
+        seen.add(src);
+        return true;
+      })
+      .sort((a, b) => area(b) - area(a))
+      .slice(0, 2)
+      .map((img) => {
+        const alt = (img.alt || "").trim();
+        return { url: img.currentSrc || img.src, alt: alt && !USELESS_ALT.test(alt) ? alt.slice(0, 500) : undefined };
+      });
+  }
+
   function findPostContainer(field) {
     const sel = POST_SELECTORS[PLATFORM];
     let el = field.closest(sel);
@@ -231,7 +262,9 @@
     const parent = field?.closest(COMMENT_ITEM_SELECTORS);
     const replyTo = parent ? clean((parent.querySelector(COMMENT_BODY_SELECTORS)?.innerText || parent.innerText || "").replace(typed, "")) : undefined;
 
+    const images = extractImages(container, commentEls);
     return {
+      images: images.length ? images : undefined,
       postText: clean(lines.map(stripInvisible).filter((l) => !isNoise(l)).join("\n")),
       replyTo: replyTo || undefined,
       existingComments: existing.length ? existing : undefined,
@@ -321,7 +354,9 @@
     const list = el("div", { class: "cai-list", "aria-live": "polite" });
     const status = el("div", { class: "cai-status", role: "status" });
     const contextPreview = el("details", { class: "cai-context" },
-      el("summary", {}, "Post text sent to AI"),
+      el("summary", {}, ctx.images?.length
+        ? `Post text sent to AI · 🖼 ${ctx.images.length} image${ctx.images.length > 1 ? "s" : ""} included`
+        : "Post text sent to AI"),
       el("textarea", { class: "cai-context-text", rows: "4" }, ctx.postText));
     // Nothing is generated until the user clicks, so opening the panel never spends quota.
     // The first click may use a cached result; later clicks ask for new comments.
@@ -385,6 +420,7 @@
           postText,
           replyTo: ctx.replyTo,
           existingComments: ctx.existingComments,
+          images: ctx.images,
           platform: PLATFORM,
           pageUrl: location.origin + location.pathname,
           tone: toneSelect.value,

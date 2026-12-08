@@ -22,6 +22,8 @@ comment-ai/
 4. If the button doesn't show on some site, select the post text, right-click, and choose **Write a comment about this with Comment AI**.
 5. The popup has an **On for this site** switch to turn it off per site.
 
+Post images count too: the extension sends up to 2 of the post's main images (not avatars, logos or images in comments; not on YouTube), and the backend downloads them and gives them to Gemini with the text, so comments can react to photos, posters and screenshots. Only public `https` images up to 4 MB are fetched (no private addresses, no redirects, 4 s timeout); if one fails, the comment is written from the text alone. The panel shows "🖼 N images included" when this happens.
+
 Nothing is posted automatically: you always press the site's own Post button.
 
 ## API
@@ -30,7 +32,7 @@ Nothing is posted automatically: you always press the site's own Post button.
 |---|---|---|
 | GET | `/health` | runtime, store type, model |
 | GET | `/api/options` | platforms, tones, lengths |
-| POST | `/api/generate` | `{ postText, platform?, tone?, length?, language?, instructions?, replyTo?, existingComments?, emojis?, pageUrl? }` → `{ comments: string[], remaining }`. Add `?fresh=1` to skip the 10 min cache. |
+| POST | `/api/generate` | `{ postText, platform?, tone?, length?, language?, instructions?, replyTo?, existingComments?, emojis?, pageUrl?, images? }` → `{ comments: string[], remaining }`. Add `?fresh=1` to skip the 10 min cache. |
 | GET | `/api/usage` | today's usage for this key |
 | GET | `/api/history` | last 20 generations for this key |
 

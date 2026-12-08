@@ -22,6 +22,7 @@ export type RequestLog = {
   author?: string;
   replyTo?: string;
   instructions?: string;
+  images?: string[];
   comments?: string[];
   status: RequestStatus;
   error?: string;

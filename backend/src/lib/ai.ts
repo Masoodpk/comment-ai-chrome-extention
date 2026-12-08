@@ -2,6 +2,7 @@ import { ApiError, GoogleGenAI } from "@google/genai";
 import { createHash } from "node:crypto";
 import { SYSTEM_PROMPT, buildUserPrompt } from "./prompt";
 import { VARIANTS, type GenerateInput } from "./schema";
+import { loadPostImages, type PostImage } from "./images";
 import { getStore } from "./store";
 
 // Keys come from GEMINI_API_KEYS (comma separated), GEMINI_API_KEY and GEMINI_API_KEY1, _2...
@@ -155,11 +156,14 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
   const available = keys.filter((_, i) => !cooling[i]);
   if (!available.length) throw new QuotaError("Gemini free-tier limit reached on all keys. Try again later.");
 
+  // Downloaded once, before trying keys. Images that fail are skipped.
+  const images = await loadPostImages(input.images);
+
   let text: string | undefined;
   let lastError: Error | undefined;
   for (const [i, apiKey] of available.entries()) {
     try {
-      text = await callGemini(apiKey, input);
+      text = await callGemini(apiKey, input, images);
       await recordUsage(apiKey, "ok");
       lastError = undefined;
       break;
@@ -212,10 +216,18 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
     .slice(0, VARIANTS);
 }
 
-async function callGemini(apiKey: string, input: GenerateInput) {
+async function callGemini(apiKey: string, input: GenerateInput, images: PostImage[]) {
   const response = await getClient(apiKey).models.generateContent({
     model: MODEL(),
-    contents: buildUserPrompt(input),
+    contents: [
+      {
+        role: "user",
+        parts: [
+          { text: buildUserPrompt(input, images.map((i) => i.alt)) },
+          ...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.data } })),
+        ],
+      },
+    ],
     config: {
       systemInstruction: SYSTEM_PROMPT,
       temperature: 0.7,

@@ -56,6 +56,8 @@ export const dashboardHtml = /* html */ `<!doctype html>
   .detail td { background: var(--bg); }
   .detail pre { white-space: pre-wrap; word-break: break-word; margin: 4px 0 10px; font: inherit; }
   .detail .k { color: var(--muted); font-size: 12px; }
+  .thumbs { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 10px; }
+  .thumbs img { max-height: 120px; max-width: 200px; border-radius: 8px; border: 1px solid var(--line); object-fit: cover; }
   .detail ol { margin: 4px 0 10px; padding-left: 20px; }
   .filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
   .filters input[type=search] { flex: 1 1 200px; }
@@ -286,6 +288,10 @@ export const dashboardHtml = /* html */ `<!doctype html>
       h("pre", { text: "tone: " + r.tone + " · length: " + r.length + " · language: " + r.language + " · " + r.ms + " ms" + (r.instructions ? " · instructions: " + r.instructions : "") }),
       r.replyTo && h("div", { class: "k", text: "Replying to comment" }), r.replyTo && h("pre", { text: r.replyTo }),
       h("div", { class: "k", text: "Post text sent to AI" }), h("pre", { text: r.postText }),
+      r.images && r.images.length && h("div", { class: "k", text: "Images sent to AI" }),
+      r.images && r.images.length && h("div", { class: "thumbs" }, r.images.map(function (u) {
+        return h("a", { href: u, target: "_blank", rel: "noopener noreferrer" }, [h("img", { src: u, alt: "Post image", loading: "lazy", referrerpolicy: "no-referrer" })]);
+      })),
       r.comments && h("div", { class: "k", text: "Comments returned" }),
       r.comments && h("ol", {}, r.comments.map(function (c) { return h("li", { text: c }); })),
       r.error && h("div", { class: "k", text: "Error" }), r.error && h("pre", { class: "err", text: r.error }),

@@ -21,6 +21,11 @@ export const generateSchema = z.object({
   // When replying to a comment rather than the post itself
   replyTo: z.string().trim().max(2000).optional(),
   emojis: z.boolean().default(false),
+  // Images in the post (photos, posters, screenshots). The server downloads them for Gemini.
+  images: z
+    .array(z.object({ url: z.string().trim().url().max(2000), alt: z.string().trim().max(500).optional() }))
+    .max(2)
+    .optional(),
 });
 
 export type GenerateInput = z.infer<typeof generateSchema>;
