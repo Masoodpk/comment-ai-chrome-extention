@@ -1,17 +1,20 @@
 .cai-fab {
-  position: absolute; z-index: 2147483646; display: none;
+  position: fixed; z-index: 2147483646; display: none;
   padding: 4px 10px; border: none; border-radius: 999px; cursor: pointer;
   background: #4f46e5; color: #fff; font: 600 12px/1.4 system-ui, sans-serif;
   box-shadow: 0 2px 8px rgba(0,0,0,.25);
 }
 .cai-fab:hover { background: #4338ca; }
 .cai-panel {
-  position: fixed; z-index: 2147483647; width: 360px; max-height: 70vh; overflow: auto;
+  position: fixed; z-index: 2147483647; width: 360px; max-height: 70vh;
+  display: flex; flex-direction: column; overflow: hidden; box-sizing: border-box;
   background: #fff; color: #111; border: 1px solid #e5e7eb; border-radius: 12px;
   box-shadow: 0 12px 32px rgba(0,0,0,.2); padding: 12px;
   font: 14px/1.45 system-ui, sans-serif; text-align: left;
 }
 .cai-panel * { box-sizing: border-box; font-family: inherit; }
+.cai-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px; }
+.cai-panel > :not(.cai-list) { flex-shrink: 0; }
 .cai-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .cai-close { border: none; background: none; font-size: 20px; cursor: pointer; color: #6b7280; }
 .cai-row { display: flex; gap: 8px; margin-bottom: 8px; }

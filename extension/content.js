@@ -109,8 +109,16 @@
     if (!button || !activeField || !activeField.isConnected) return;
     const r = activeField.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return hideButton();
-    button.style.top = `${window.scrollY + r.bottom - 30}px`;
-    button.style.left = `${window.scrollX + r.right - 64}px`;
+    // Fixed to the viewport, so it tracks the box whichever element scrolls. Hidden when the box is off screen.
+    const visible = r.bottom > 0 && r.top < window.innerHeight;
+    button.style.visibility = visible ? "visible" : "hidden";
+    button.style.top = `${r.bottom - 30}px`;
+    button.style.left = `${r.right - 64}px`;
+  }
+
+  function reposition() {
+    positionButton();
+    positionPanel();
   }
 
   function hideButton() {
@@ -136,8 +144,11 @@
       if (!editableFrom(document.activeElement) && !panel) hideButton();
     }, 150);
   });
-  window.addEventListener("scroll", positionButton, { passive: true });
-  window.addEventListener("resize", positionButton);
+  // Capture phase catches scrolling inside inner containers too (LinkedIn, YouTube), not just the window.
+  document.addEventListener("scroll", reposition, { capture: true, passive: true });
+  window.addEventListener("resize", reposition);
+  // The box can also move without a scroll (comments loading above it, the box growing as you type).
+  setInterval(() => button?.style.display === "block" && reposition(), 500);
 
   // ---------- context extraction ----------
   function clean(text) {
@@ -227,6 +238,39 @@
   function closePanel() {
     panel?.remove();
     panel = null;
+    panelField = null;
+  }
+
+  // Keep the panel next to its comment box and inside the window; the options list scrolls inside it.
+  let panelField = null;
+  function positionPanel() {
+    if (!panel) return;
+    const r = panelField?.isConnected ? panelField.getBoundingClientRect() : null;
+    const vh = window.innerHeight;
+    const width = Math.min(360, window.innerWidth - 16);
+    panel.style.width = `${width}px`;
+    if (!r) {
+      panel.style.top = "80px";
+      panel.style.right = "24px";
+      panel.style.left = "auto";
+      panel.style.maxHeight = `${vh - 96}px`;
+      return;
+    }
+    const below = vh - r.bottom - 16;
+    const above = r.top - 16;
+    const wanted = Math.min(560, vh - 16);
+    let top, maxHeight;
+    if (below >= Math.min(wanted, 320) || below >= above) {
+      top = Math.max(8, r.bottom + 8);
+      maxHeight = vh - top - 8;
+    } else {
+      maxHeight = Math.min(wanted, above);
+      top = Math.max(8, r.top - 8 - Math.min(maxHeight, panel.scrollHeight));
+    }
+    panel.style.top = `${top}px`;
+    panel.style.left = `${Math.max(8, Math.min(window.innerWidth - width - 8, r.left))}px`;
+    panel.style.right = "auto";
+    panel.style.maxHeight = `${Math.max(200, maxHeight)}px`;
   }
 
   async function openPanel({ field = null, text = null } = {}) {
@@ -245,6 +289,10 @@
     // Only the latest run may fill the list, so overlapping clicks never stack extra options.
     let runId = 0;
     const run = async (fresh = false) => {
+      await runInner(fresh);
+      positionPanel();
+    };
+    const runInner = async (fresh = false) => {
       const current = ++runId;
       list.replaceChildren();
       status.textContent = "Writing comments…";
@@ -312,14 +360,8 @@
     panel.addEventListener("mousedown", (e) => e.stopPropagation());
     document.body.appendChild(panel);
 
-    const r = field?.getBoundingClientRect();
-    if (r) {
-      panel.style.top = `${Math.max(8, Math.min(window.innerHeight - 420, r.bottom + 8))}px`;
-      panel.style.left = `${Math.max(8, Math.min(window.innerWidth - 380, r.left))}px`;
-    } else {
-      panel.style.top = "80px";
-      panel.style.right = "24px";
-    }
+    panelField = field;
+    positionPanel();
     run(false);
   }
 
