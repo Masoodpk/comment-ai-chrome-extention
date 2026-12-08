@@ -54,7 +54,7 @@ The log keeps the newest `MONITOR_MAX_LOGS` requests (default 2000) and 200 per 
 
 ### Several Gemini keys
 
-Set `GEMINI_API_KEYS=key1,key2,...`. When a key hits its limit (429) it is put on cooldown (Gemini's retry delay, or 1 hour for a daily quota) and the next key is used. Free-tier quota is per Google Cloud project, so create each key in a different project. Cooldowns are kept in Redis; without Redis they only last until the server restarts.
+Add keys as `GEMINI_API_KEY`, `GEMINI_API_KEY1`, `GEMINI_API_KEY2`... (or comma separated in `GEMINI_API_KEYS`). Each request starts on the next key in turn. When a key hits its limit (429) it is put on cooldown (Gemini's retry delay for a per-minute limit, or until the midnight Pacific reset for the daily quota) and the next key is tried in the same request, so the user only sees a normal response. Overloaded (5xx) or timed-out keys (12 s) also fall through to the next key. Free-tier quota is per Google Cloud project, so create each key in a different project. Cooldowns are kept in Redis; without Redis they only last until the server restarts.
 
 ## Run locally
 
