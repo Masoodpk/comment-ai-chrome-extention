@@ -6,7 +6,9 @@
     "strict": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["bun"]
+    "types": ["bun"],
+    // Explicit so the types resolve when Vercel's builder extends this config from a temp dir
+    "typeRoots": ["./node_modules/@types"]
   },
   "include": ["src"]
 }
