@@ -151,6 +151,18 @@
   setInterval(() => button?.style.display === "block" && reposition(), 500);
 
   // ---------- context extraction ----------
+  // Comment items and their text, per site (LinkedIn, Facebook, Reddit, X, generic blogs).
+  const COMMENT_ITEM_SELECTORS = [
+    "article.comments-comment-entity", ".comments-comment-item", ".comments-comment-entity",
+    "shreddit-comment", "[data-testid='comment']", "li.comment", ".comment-body", "[itemprop='comment']",
+  ].join(", ");
+  const COMMENT_BODY_SELECTORS = ".comments-comment-item__main-content, .update-components-text, [slot='comment'], .comment-content, [itemprop='text']";
+  const COMMENTS_START = /^(Most relevant|Most recent|Newest|Oldest|Top comments|All comments|Load more comments|(See|View) (\d+ )?(more|previous) (comments|replies))$/i;
+  // Lines that are page chrome, not post content.
+  const NOISE = /^(Feed post|Like|Reply|Share|Repost|Send|Comment|Follow|Following|Connect|Translate|See (more|translation)|…\s?more|\.\.\.\s?more|Show translation|Author|Verified Profile|Premium Profile|Promoted|Edited|Visible to anyone on or off LinkedIn|•?\s*(1st|2nd|3rd\+?|Following)|\d+[smhdwy]o?\s*•?(\s*Edited\s*•?)?|\d+[KkMm]?( (reactions?|comments?|reposts?|likes?))?)$/i;
+  const stripInvisible = (line) => line.replace(/[\u200b\u200c\u200d\ufeff]/g, "");
+  const isNoise = (line) => NOISE.test(stripInvisible(line).trim());
+
   function clean(text) {
     return text.replace(/\n{3,}/g, "\n\n").replace(/[ \t]+/g, " ").trim().slice(0, MAX_CONTEXT);
   }
@@ -192,12 +204,38 @@
     let text = container.innerText || "";
     const typed = field ? fieldText(field).trim() : "";
     if (typed) text = text.replace(typed, "");
-    // Strip common UI noise
-    text = text
-      .split("\n")
-      .filter((l) => !/^(Like|Reply|Share|Repost|Send|Comment|Follow|Translate|See more|…more|\d+[KkMm]?)$/.test(l.trim()))
-      .join("\n");
-    return { postText: clean(text) };
+
+    // Other people's comments sit inside the same container. They must not be read as the post,
+    // or the AI echoes them; they are sent separately so the new comment doesn't repeat them.
+    const commentEls = [...container.querySelectorAll(COMMENT_ITEM_SELECTORS)].filter(
+      (c) => !c.parentElement?.closest(COMMENT_ITEM_SELECTORS),
+    );
+    const existing = [];
+    for (const c of commentEls) {
+      const full = c.innerText || "";
+      if (full) text = text.replace(full, "");
+      const body = (c.querySelector(COMMENT_BODY_SELECTORS)?.innerText || full).trim();
+      if (body && existing.length < 6) existing.push(clean(body).slice(0, 400));
+    }
+    // Text fallback when the site's markup is unknown: everything after "Most relevant",
+    // "See 16 more comments"... is the comment section.
+    const lines = text.split("\n");
+    const cut = lines.findIndex((l) => COMMENTS_START.test(l.trim()));
+    if (cut > 0) {
+      const tail = clean(lines.slice(cut + 1).filter((l) => !isNoise(l)).join("\n"));
+      if (!existing.length && tail) existing.push(tail.slice(0, 1000));
+      lines.length = cut;
+    }
+
+    // Replying to a comment: answer that comment, with the post as background.
+    const parent = field?.closest(COMMENT_ITEM_SELECTORS);
+    const replyTo = parent ? clean((parent.querySelector(COMMENT_BODY_SELECTORS)?.innerText || parent.innerText || "").replace(typed, "")) : undefined;
+
+    return {
+      postText: clean(lines.map(stripInvisible).filter((l) => !isNoise(l)).join("\n")),
+      replyTo: replyTo || undefined,
+      existingComments: existing.length ? existing : undefined,
+    };
   }
 
   // ---------- inserting text ----------
@@ -346,6 +384,7 @@
         payload: {
           postText,
           replyTo: ctx.replyTo,
+          existingComments: ctx.existingComments,
           platform: PLATFORM,
           pageUrl: location.origin + location.pathname,
           tone: toneSelect.value,

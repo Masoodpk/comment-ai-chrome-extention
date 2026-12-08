@@ -218,13 +218,20 @@ async function callGemini(apiKey: string, input: GenerateInput) {
     contents: buildUserPrompt(input),
     config: {
       systemInstruction: SYSTEM_PROMPT,
-      temperature: 0.9,
+      temperature: 0.7,
       maxOutputTokens: 2048,
       responseMimeType: "application/json",
       responseJsonSchema: {
         type: "object",
-        properties: { comments: { type: "array", items: { type: "string" } } },
-        required: ["comments"],
+        // The short analysis comes first so the comments are written with it in mind.
+        properties: {
+          postType: { type: "string" },
+          authorWants: { type: "string" },
+          mainPoint: { type: "string" },
+          comments: { type: "array", items: { type: "string" } },
+        },
+        required: ["postType", "authorWants", "mainPoint", "comments"],
+        propertyOrdering: ["postType", "authorWants", "mainPoint", "comments"],
       },
     },
   });

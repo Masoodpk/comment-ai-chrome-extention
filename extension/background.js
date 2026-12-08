@@ -43,8 +43,9 @@ async function generate(payload) {
     length: s.length,
     language: s.language,
     emojis: Boolean(s.emojis),
-    instructions: s.instructions || undefined,
     ...payload,
+    // Saved popup instructions and the panel's angle both apply.
+    instructions: [s.instructions, payload.instructions].filter(Boolean).join(". ") || undefined,
   };
   const { fresh, ...rest } = body;
   return api(`/api/generate${fresh ? "?fresh=1" : ""}`, { method: "POST", body: rest });
