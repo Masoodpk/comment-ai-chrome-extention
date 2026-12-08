@@ -285,7 +285,10 @@
     const contextPreview = el("details", { class: "cai-context" },
       el("summary", {}, "Post text sent to AI"),
       el("textarea", { class: "cai-context-text", rows: "4" }, ctx.postText));
-    const genBtn = el("button", { class: "cai-btn cai-primary cai-gen", onclick: () => run(true) });
+    // Nothing is generated until the user clicks, so opening the panel never spends quota.
+    // The first click may use a cached result; later clicks ask for new comments.
+    let hasResults = false;
+    const genBtn = el("button", { class: "cai-btn cai-primary cai-gen", onclick: () => run(hasResults) });
 
     // The button says what it will do next: busy while writing, "New comments" once there are results.
     const setButton = (state) => {
@@ -294,6 +297,7 @@
       genBtn.replaceChildren(
         ...(state === "busy" ? [el("span", { class: "cai-spinner", "aria-hidden": "true" }), "Writing…"]
           : state === "retry" ? ["Try again"]
+          : state === "idle" ? ["✨ Write comments"]
           : ["↻ New comments"]),
       );
       genBtn.title = state === "done" ? "Write 3 different comments with the tone and angle above" : "";
@@ -322,6 +326,7 @@
         return "retry";
       });
       if (!panel) return;
+      if (result === "done") hasResults = true;
       if (result !== "stale") setButton(result);
       positionPanel();
     };
@@ -386,12 +391,11 @@
       return "done";
     };
 
-    // Changing the tone or pressing Enter in the angle box writes new comments straight away.
-    toneSelect.addEventListener("change", () => run(true));
+    // Enter in the angle box counts as a click on the button.
     extra.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !genBtn.disabled) {
         e.preventDefault();
-        run(true);
+        genBtn.click();
       }
     });
 
@@ -410,7 +414,9 @@
 
     panelField = field;
     positionPanel();
-    run(false);
+    setButton("idle");
+    showStatus("Pick a tone, add an angle if you like, then click Write comments.");
+    genBtn.focus();
   }
 
   document.addEventListener("keydown", (e) => {

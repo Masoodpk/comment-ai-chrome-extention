@@ -17,7 +17,7 @@ comment-ai/
 ## How it works
 
 1. Click into a comment or reply box on any website. A **✨ AI** button appears (or press **Alt+C**). It only appears for boxes that look like comment boxes (placeholder, label or form says comment/reply), and never on email, chat or document sites (Gmail, Outlook, WhatsApp, Slack, Discord, Google Docs, Notion...). Search boxes, contact forms and single-line inputs are skipped.
-2. The extension reads the post around that box (or your selected text), sends it to the backend, and shows exactly 3 options.
+2. A small panel opens. Pick a tone, optionally add an angle, and click **Write comments**. Only then does the extension read the post around that box (or your selected text), send it to the backend and show exactly 3 options. Opening the panel alone never uses quota.
 3. Pick one: **Insert** puts it into the comment box, **Copy** copies it. You can edit a variant before inserting, change tone, add an angle, or regenerate.
 4. If the button doesn't show on some site, select the post text, right-click, and choose **Write a comment about this with Comment AI**.
 5. The popup has an **On for this site** switch to turn it off per site.
