@@ -279,29 +279,63 @@
 
     const toneSelect = el("select", { class: "cai-select" }, ...TONES.map((t) => el("option", { value: t }, t)));
     chrome.storage.sync.get("tone").then(({ tone }) => tone && (toneSelect.value = tone));
-    const extra = el("input", { class: "cai-input", type: "text", placeholder: "Optional: angle or instructions" });
-    const list = el("div", { class: "cai-list" });
-    const status = el("div", { class: "cai-status" });
+    const extra = el("input", { class: "cai-input", type: "text", placeholder: "Optional: angle, e.g. \"mention my own experience\"" });
+    const list = el("div", { class: "cai-list", "aria-live": "polite" });
+    const status = el("div", { class: "cai-status", role: "status" });
     const contextPreview = el("details", { class: "cai-context" },
       el("summary", {}, "Post text sent to AI"),
       el("textarea", { class: "cai-context-text", rows: "4" }, ctx.postText));
+    const genBtn = el("button", { class: "cai-btn cai-primary cai-gen", onclick: () => run(true) });
+
+    // The button says what it will do next: busy while writing, "New comments" once there are results.
+    const setButton = (state) => {
+      genBtn.disabled = state === "busy";
+      toneSelect.disabled = state === "busy";
+      genBtn.replaceChildren(
+        ...(state === "busy" ? [el("span", { class: "cai-spinner", "aria-hidden": "true" }), "Writing…"]
+          : state === "retry" ? ["Try again"]
+          : ["↻ New comments"]),
+      );
+      genBtn.title = state === "done" ? "Write 3 different comments with the tone and angle above" : "";
+    };
+
+    const showLoading = () => {
+      status.replaceChildren(el("span", { class: "cai-dot" }), "Reading the post and writing 3 comments…");
+      status.className = "cai-status cai-busy";
+      list.replaceChildren(...[0, 1, 2].map(() =>
+        el("div", { class: "cai-item cai-skeleton", "aria-hidden": "true" },
+          el("div", { class: "cai-line" }), el("div", { class: "cai-line" }), el("div", { class: "cai-line cai-short" }))));
+    };
+
+    const showStatus = (text, kind = "") => {
+      status.className = `cai-status ${kind}`;
+      status.textContent = text;
+    };
 
     // Only the latest run may fill the list, so overlapping clicks never stack extra options.
     let runId = 0;
     const run = async (fresh = false) => {
-      await runInner(fresh);
+      setButton("busy");
+      const result = await runInner(fresh).catch(() => {
+        showStatus("Couldn't reach Comment AI. Reload the page and try again.", "cai-error");
+        list.replaceChildren();
+        return "retry";
+      });
+      if (!panel) return;
+      if (result !== "stale") setButton(result);
       positionPanel();
     };
     const runInner = async (fresh = false) => {
       const current = ++runId;
-      list.replaceChildren();
-      status.textContent = "Writing comments…";
       const postText = contextPreview.querySelector("textarea").value.trim();
       if (!postText) {
-        status.textContent = "Couldn't find the post text. Select it on the page or paste it above.";
+        list.replaceChildren();
+        showStatus("Couldn't find the post text. Select it on the page or paste it above.", "cai-error");
         contextPreview.open = true;
-        return;
+        return "retry";
       }
+      showLoading();
+      positionPanel();
       const res = await chrome.runtime.sendMessage({
         type: "generate",
         payload: {
@@ -314,17 +348,20 @@
           fresh,
         },
       });
-      if (!panel || current !== runId) return;
+      if (!panel || current !== runId) return "stale";
       if (!res?.ok) {
-        status.textContent = res?.error || "Something went wrong.";
-        return;
+        list.replaceChildren();
+        showStatus(res?.error || "Something went wrong.", "cai-error");
+        return "retry";
       }
-      status.textContent = res.data.remaining != null ? `${res.data.remaining} left today` : "";
+      const comments = res.data.comments.slice(0, 3);
+      const left = res.data.remaining != null ? ` · ${res.data.remaining} left today` : "";
+      showStatus(`✓ Pick one · click the text to edit it${left}`, "cai-ready");
       list.replaceChildren();
-      for (const comment of res.data.comments.slice(0, 3)) {
-        const body = el("div", { class: "cai-text", contenteditable: "true" }, comment);
+      comments.forEach((comment, i) => {
+        const body = el("div", { class: "cai-text", contenteditable: "true", title: "Click to edit" }, comment);
         list.append(
-          el("div", { class: "cai-item" },
+          el("div", { class: "cai-item cai-in", style: `animation-delay:${i * 60}ms` },
             body,
             el("div", { class: "cai-actions" },
               field && el("button", {
@@ -338,20 +375,31 @@
                 class: "cai-btn",
                 onclick: async (e) => {
                   await navigator.clipboard.writeText(body.innerText.trim());
-                  e.target.textContent = "Copied";
+                  e.target.textContent = "Copied ✓";
+                  setTimeout(() => e.target.isConnected && (e.target.textContent = "Copy"), 1500);
                 },
               }, "Copy"),
             ),
           ),
         );
-      }
+      });
+      return "done";
     };
+
+    // Changing the tone or pressing Enter in the angle box writes new comments straight away.
+    toneSelect.addEventListener("change", () => run(true));
+    extra.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !genBtn.disabled) {
+        e.preventDefault();
+        run(true);
+      }
+    });
 
     panel = el("div", { class: "cai-panel" },
       el("div", { class: "cai-header" },
         el("strong", {}, "✨ Comment AI"),
         el("button", { class: "cai-close", title: "Close", onclick: closePanel }, "×")),
-      el("div", { class: "cai-row" }, toneSelect, el("button", { class: "cai-btn cai-primary", onclick: () => run(true) }, "Regenerate")),
+      el("div", { class: "cai-row" }, toneSelect, genBtn),
       extra,
       contextPreview,
       status,

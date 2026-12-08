@@ -35,9 +35,39 @@
   color: #111; cursor: pointer; font-size: 13px;
 }
 .cai-primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.cai-btn:disabled, .cai-select:disabled { opacity: .7; cursor: default; }
+.cai-gen { display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap; min-width: 128px; }
+.cai-spinner {
+  width: 12px; height: 12px; border-radius: 50%; flex: none;
+  border: 2px solid rgba(255,255,255,.4); border-top-color: #fff; animation: cai-spin .7s linear infinite;
+}
+.cai-busy { color: #4f46e5; display: flex; align-items: center; gap: 6px; }
+.cai-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; animation: cai-pulse 1s ease-in-out infinite; }
+.cai-ready { color: #047857; }
+.cai-error { color: #dc2626; }
+.cai-skeleton { pointer-events: none; }
+.cai-line {
+  height: 10px; border-radius: 5px; margin: 6px 0;
+  background: linear-gradient(90deg, #eef0f3 25%, #f8f9fb 50%, #eef0f3 75%); background-size: 200% 100%;
+  animation: cai-shimmer 1.2s ease-in-out infinite;
+}
+.cai-short { width: 60%; }
+.cai-in { animation: cai-fade .25s ease-out both; }
+.cai-text:focus { box-shadow: 0 0 0 2px rgba(79,70,229,.35); border-radius: 4px; }
+@keyframes cai-spin { to { transform: rotate(360deg); } }
+@keyframes cai-pulse { 50% { opacity: .3; } }
+@keyframes cai-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes cai-fade { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) {
+  .cai-spinner, .cai-dot, .cai-line, .cai-in { animation: none; }
+}
 @media (prefers-color-scheme: dark) {
   .cai-panel { background: #1f2937; color: #f9fafb; border-color: #374151; }
   .cai-select, .cai-input, .cai-context-text, .cai-btn { background: #111827; color: #f9fafb; border-color: #374151; }
   .cai-item { border-color: #374151; }
   .cai-primary { background: #6366f1; border-color: #6366f1; }
+  .cai-busy { color: #a5b4fc; }
+  .cai-ready { color: #34d399; }
+  .cai-error { color: #f87171; }
+  .cai-line { background: linear-gradient(90deg, #2b3544 25%, #374151 50%, #2b3544 75%); background-size: 200% 100%; }
 }
