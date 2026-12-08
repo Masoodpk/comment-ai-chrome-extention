@@ -58,7 +58,11 @@ export const MODEL = () => process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 export class NotConfiguredError extends Error {}
 export class BlockedError extends Error {}
 export class QuotaError extends Error {}
-export class UpstreamError extends Error {}
+export class UpstreamError extends Error {
+  constructor(message: string, readonly detail?: string) {
+    super(message);
+  }
+}
 
 export async function generateComments(input: GenerateInput): Promise<string[]> {
   const keys = geminiKeys();
@@ -91,7 +95,7 @@ export async function generateComments(input: GenerateInput): Promise<string[]> 
         lastError = new NotConfiguredError("Gemini key or model is invalid");
       } else {
         console.error(`Gemini error ${err.status}: ${err.message}`);
-        throw new UpstreamError("AI request failed");
+        throw new UpstreamError("AI request failed", `Gemini ${err.status}: ${err.message.slice(0, 500)}`);
       }
       if (i < available.length - 1) console.warn("Switching to the next Gemini key");
     }

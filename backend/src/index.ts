@@ -128,7 +128,9 @@ app.post("/api/generate", async (c) => {
     ]);
     return c.json({ comments, cached: false, remaining: Math.max(0, dailyLimit() - used) });
   } catch (err) {
-    await log("error", { error: err instanceof Error ? err.message : String(err) });
+    // The log keeps upstream details for debugging; the user only sees the short message.
+    const error = err instanceof UpstreamError && err.detail ? err.detail : err instanceof Error ? err.message : String(err);
+    await log("error", { error });
     if (err instanceof BlockedError) return c.json({ error: err.message }, 422);
     if (err instanceof QuotaError) return c.json({ error: err.message }, 429);
     if (err instanceof NotConfiguredError) {
